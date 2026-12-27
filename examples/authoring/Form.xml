@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Form version="0.1">
+  <Title>
+    <Item lang="ru">Пример авторской обычной формы</Item>
+  </Title>
+  <Width>760</Width>
+  <Height>520</Height>
+  <Events>
+    <Event name="ПриОткрытии">ПриОткрытии</Event>
+  </Events>
+  <Attributes>
+    <Attribute name="ДанныеТаблицыJSON">
+      <Type><Pattern><PatternItem code="S"/></Pattern></Type>
+    </Attribute>
+    <Attribute name="СоставКолонок" saveValue="true">
+      <Type><Pattern><PatternItem code="ValueTable"/></Pattern></Type>
+    </Attribute>
+  </Attributes>
+  <Pages>
+    <Page name="Основная">
+      <CommandBar name="КоманднаяПанель1">
+        <Position left="0" top="0" width="760" height="25"/>
+        <Buttons>
+          <Groups>
+            <Group>
+              <Button name="Выполнить" default="1">
+                <Title><Item lang="ru">Выполнить</Item></Title>
+                <Action handler="КнопкаВыполнитьНажатие"/>
+              </Button>
+            </Group>
+          </Groups>
+        </Buttons>
+      </CommandBar>
+      <Panel name="ПанельРезультата">
+        <Position left="8" top="33" width="744" height="479"/>
+        <Events>
+          <Event name="ПриСменеСтраницы">ПанельРезультатаПриСменеСтраницы</Event>
+        </Events>
+        <Pages>
+          <Page name="СтраницаТаблица">
+            <Title><Item lang="ru">Таблица объектов</Item></Title>
+            <HTMLDocumentField name="ТаблицаОбъектовHTML">
+              <Events>
+                <Event name="onclick">ТаблицаОбъектовHTMLonclick</Event>
+              </Events>
+              <Position left="8" top="8" width="728" height="431"/>
+            </HTMLDocumentField>
+          </Page>
+          <Page name="СтраницаНастройкаКолонок">
+            <Title><Item lang="ru">Настройка колонок</Item></Title>
+            <Table name="НастройкаКолонок">
+              <DataPath>СоставКолонок</DataPath>
+              <Position left="8" top="8" width="728" height="431"/>
+              <Columns>
+                <Column name="Включена">
+                  <Title><Item lang="ru">Вкл.</Item></Title>
+                  <DataPath>Включена</DataPath>
+                  <EditorControl>CheckBox</EditorControl>
+                  <Type><Pattern><PatternItem code="B"/></Pattern></Type>
+                </Column>
+                <Column name="Заголовок">
+                  <Title><Item lang="ru">Заголовок колонки</Item></Title>
+                  <DataPath>Заголовок</DataPath>
+                  <EditorControl>InputField</EditorControl>
+                  <Type><Pattern><PatternItem code="S"/></Pattern></Type>
+                </Column>
+                <Column name="ИмяКолонки">
+                  <Title><Item lang="ru">Идентификатор</Item></Title>
+                  <DataPath>ИмяКолонки</DataPath>
+                  <EditorControl>InputField</EditorControl>
+                  <Type><Pattern><PatternItem code="S"/></Pattern></Type>
+                </Column>
+              </Columns>
+            </Table>
+          </Page>
+        </Pages>
+      </Panel>
+    </Page>
+  </Pages>
+</Form>
