@@ -75,7 +75,9 @@ from onec_ordinary_forms.pipeline import dump_form_bin_to_xml
 
 class CliSmokeTest(unittest.TestCase):
     def test_version_is_present(self) -> None:
-        self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?$")
+        project = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        self.assertIn(f'version = "{__version__}"', project.read_text(encoding="utf-8").splitlines())
 
     def test_list_stream_strings_do_not_treat_backslash_as_escape(self) -> None:
         document = parse_list_stream_document('{"A:\\\\",{"B:\\\\"}}')
