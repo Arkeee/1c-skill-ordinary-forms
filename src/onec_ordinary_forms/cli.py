@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Prototype ordinary 1C form XML dump and model-driven rebuild."""
+"""Разбор и сборка обычных форм 1С через объектный XML."""
 
 from __future__ import annotations
 
 import argparse
+from functools import lru_cache
+from dataclasses import dataclass
 import copy
 import hashlib
 import importlib.resources
@@ -18,7 +20,7 @@ import json
 
 from onec_ordinary_forms.corpus import build_corpus_report, write_report
 from onec_ordinary_forms.formbin import (
-    CONTAINER_INFO_NAME,
+    parse_form_bin_container,
     build_form_bin_container,
     pack_form_bin,
     unpack_form_bin,
@@ -40,6 +42,7 @@ from onec_ordinary_forms.ordinary_stream import (
     decode_column_input,
     action_records,
     apply_geometry_bindings_to_raw,
+    asset_path_in,
     attribute_link_table,
     attribute_record_from_xml,
     auto_assign_missing_ids,
@@ -70,7 +73,7 @@ from onec_ordinary_forms.ordinary_stream import (
     text_or_default,
     type_pattern_from_xml,
 )
-from onec_ordinary_forms.pipeline import dump_form_bin_to_xml
+from onec_ordinary_forms.bracket import control_index_from_root
 from onec_ordinary_forms.ui_values import ORDINARY_STYLE_COLOR_NAMES
 from onec_ordinary_forms.value_codec import (
     TYPE_CODE_NAMES,
@@ -983,7 +986,7 @@ def add_picture_node_from_payload(parent: ET.Element, payload: str, item_name: s
         ext = "bin"
         mime = ""
     rel_path = Path("Items") / item_name / f"Picture.{ext}"
-    asset_path = asset_root / rel_path
+    asset_path = asset_path_in(asset_root, rel_path)
     asset_path.parent.mkdir(parents=True, exist_ok=True)
     if data:
         asset_path.write_bytes(data)
@@ -1539,7 +1542,28 @@ def safe_int_token(value: object) -> int:
         return -1
 
 
+def six_dependency_groups(info: list) -> tuple[list, int] | None:
+    """Пропускаем и пустые группы. Первая из них не означает конец списка."""
+    cursor = 2
+    groups = []
+    for _ in range(6):
+        if cursor >= len(info) or not isinstance(info[cursor], str) or not info[cursor].isdigit():
+            return None
+        count = int(info[cursor])
+        cursor += 1
+        records = info[cursor:cursor + count]
+        if len(records) != count or any(not isinstance(r, list) or len(r) != 3 or r[0] != "0" for r in records):
+            return None
+        groups.append(records)
+        cursor += count
+    if cursor < len(info) and isinstance(info[cursor], list) and len(info[cursor]) >= 5:
+        return groups, cursor
+    return None
+
+
 def panel_dependency_groups_from_info(info: list[object]) -> tuple[list[list[list[object]]], int]:
+    if parsed := six_dependency_groups(info):
+        return parsed
     groups: list[list[list[object]]] = []
     cursor = 2
     while cursor < len(info):
@@ -2738,19 +2762,34 @@ def add_semantic_pages(
             add_semantic_item(page, item, data, raw_key, element_index, asset_root)
 
 
-def dump_xml_from_paths(
-    form_path: Path,
-    module_path: Path | None,
-    control_index: dict,
-    metadata_path: Path | None,
-    out_path: Path,
-) -> None:
-    asset_root = out_path.with_suffix("")
+@dataclass
+class SourceForm:
+    binary: bytes
+    form: bytes
+    module: bytes
+    document: object
+    xml: ET.Element
+    trailing: str
+    extra_streams: bool
 
-    module_bytes = module_path.read_bytes() if module_path and module_path.exists() else b""
-    form_root = parse_list_stream_document(form_path.read_bytes().decode("utf-8-sig"), allow_trailing=True).value
+    def ensure_editable(self) -> None:
+        if self.extra_streams:
+            raise ValueError("В контейнере есть дополнительные потоки. Правка может привести к их потере.")
+
+
+def read_source(binary: bytes, asset_root: Path, metadata_path: Path | None = None) -> SourceForm:
+    """Один раз разбираем контейнер и используем одно дерево для индекса и XML."""
+    streams = parse_form_bin_container(binary).files
+    files = {f.name: f for f in streams}
+    if "form" not in files or "module" not in files:
+        raise ValueError("В контейнере отсутствует form или module")
+    form = files["form"].payload
+    module = files["module"].payload
+    parsed = parse_list_stream_document(form.decode("utf-8-sig"), allow_trailing=True)
+    form_root = parsed.value
+    control_index = control_index_from_root(form_root)
     metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path else None
-    container_file_times = container_file_times_from_metadata(container_metadata_for_form(form_path))
+    container_file_times = {name: (f.created, f.modified) for name, f in files.items()}
     object_types = metadata_object_type_map(metadata)
     element_index = build_element_index(control_index)
     link_map = form_link_map_from_form_root(form_root)
@@ -2767,10 +2806,6 @@ def dump_xml_from_paths(
     if root_title:
         add_multilang_text(root, "Title", root_title)
     add_form_properties(root, form_root)
-    if module_path and module_bytes:
-        module_out = asset_root / "Module.bsl"
-        module_out.parent.mkdir(parents=True, exist_ok=True)
-        module_out.write_bytes(module_bytes)
     add_form_events(root, form_root)
 
     attrs = ET.SubElement(root, "Attributes")
@@ -2793,8 +2828,7 @@ def dump_xml_from_paths(
 
     add_semantic_pages(root, control_index, element_index, asset_root)
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    write_pretty_xml(root, out_path)
+    return SourceForm(binary, form, module, form_root, root, parsed.trailing, len(streams) != 2)
 
 
 def add_form_properties(parent: ET.Element, form_root: object) -> None:
@@ -2872,7 +2906,7 @@ def add_form_root_panel_profile(profile: ET.Element, info: list[object]) -> None
     if info and isinstance(info[0], list):
         add_form_root_panel_base_style(root_panel, info[0])
     dependencies, cursor = form_root_panel_dependency_groups_and_cursor(info)
-    dependency_prefix = form_root_panel_dependency_prefix(info)
+    dependency_prefix = [] if len(dependencies) == 6 else form_root_panel_dependency_prefix(info)
     for order, records in enumerate(dependencies, start=1):
         group = ET.SubElement(root_panel, "DependencyGroup")
         group.set("order", str(order))
@@ -2969,6 +3003,8 @@ def form_root_panel_dependency_prefix(info: list[object]) -> list[str]:
 
 
 def form_root_panel_dependency_groups_and_cursor(info: list[object]) -> tuple[list[list[list[object]]], int]:
+    if parsed := six_dependency_groups(info):
+        return parsed
     groups: list[list[list[object]]] = []
     cursor = 2
     try:
@@ -3291,36 +3327,6 @@ def write_pretty_xml(root: ET.Element, path: Path) -> None:
     path.write_bytes(pretty_xml_bytes(root))
 
 
-def container_metadata_for_form(form_path: Path) -> dict[str, object] | None:
-    info_path = form_path.parent / CONTAINER_INFO_NAME
-    if not info_path.exists():
-        return None
-    try:
-        metadata = json.loads(info_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return metadata if isinstance(metadata, dict) else None
-
-
-def container_file_times_from_metadata(metadata: dict[str, object] | None) -> dict[str, tuple[int | None, int | None]]:
-    if not isinstance(metadata, dict):
-        return {}
-    result: dict[str, tuple[int | None, int | None]] = {}
-    for file in metadata.get("files", []):
-        if not isinstance(file, dict):
-            continue
-        name = str(file.get("name", ""))
-        if not name:
-            continue
-        try:
-            created = int(file["createdTicks"]) if file.get("createdTicks") is not None else None
-            modified = int(file["modifiedTicks"]) if file.get("modifiedTicks") is not None else None
-        except (TypeError, ValueError):
-            continue
-        result[name] = (created, modified)
-    return result
-
-
 def set_container_time_attributes(root: ET.Element, file_times: dict[str, tuple[int | None, int | None]]) -> None:
     created, modified = file_times.get("form", file_times.get("module", (None, None)))
     if created is not None:
@@ -3368,20 +3374,26 @@ def schema_path(name: str = ORDINARY_FORM_SCHEMA) -> Path:
     return Path(str(importlib.resources.files("onec_ordinary_forms") / "schemas" / name))
 
 
+@lru_cache(maxsize=1)
+def _bundled_schema():
+    from lxml import etree
+
+    return etree.XMLSchema(etree.parse(str(schema_path())))
+
+
 def validate_xml_file(xml_path: Path, xsd_path: Path | None = None) -> None:
     try:
         from lxml import etree
     except ImportError as exc:
         raise RuntimeError("XML schema validation requires lxml") from exc
-    schema_doc = etree.parse(str(xsd_path or schema_path()))
-    schema = etree.XMLSchema(schema_doc)
+    schema = etree.XMLSchema(etree.parse(str(xsd_path))) if xsd_path else _bundled_schema()
     document = etree.parse(str(xml_path))
     schema.assertValid(document)
 
 
 def validate_xml(args: argparse.Namespace) -> None:
     validate_xml_file(Path(args.xml), Path(args.schema) if args.schema else None)
-    print("OK")
+    print("XML соответствует схеме")
 
 
 def list_schemas(args: argparse.Namespace) -> None:
@@ -3432,47 +3444,28 @@ def form_controls_signature(root: ET.Element) -> list[tuple[str, str]]:
 
 
 def same_xml_section(left: ET.Element | None, right: ET.Element | None) -> bool:
-    if left is None and right is None:
-        return True
     if left is None or right is None:
-        return False
-    return ET.tostring(left) == ET.tostring(right)
+        return left is right
+    # Форматирование родительского узла не влияет на данные листовых узлов.
+    return (left.tag == right.tag and left.attrib == right.attrib and len(left) == len(right)
+            and (len(left) > 0 or normalize_xml_text_for_hash(left.text or "") ==
+                 normalize_xml_text_for_hash(right.text or ""))
+            and all(same_xml_section(a, b) for a, b in zip(left, right)))
 
 
 def patched_form_stream_from_base(
     root: ET.Element,
-    base_bin: Path,
+    base: SourceForm,
     asset_root: Path | None,
 ) -> bytes | None:
-    """Patch the original platform document with edited objects only.
-
-    The original list-stream document is kept as the base; form-level sections
-    that the public model does not reproduce yet stay byte-identical. Only
-    changed controls, the form title and form events are regenerated. Returns
-    ``None`` when the edit touches a section this mode does not handle
-    (attributes, page structure, serialization profile), so the caller can fall
-    back to a full rebuild.
-    """
-
-    from onec_ordinary_forms.liststream import parse_list_stream
-
-    with tempfile.TemporaryDirectory(prefix="onec-ordinary-base-") as temp_dir:
-        work_dir = Path(temp_dir)
-        unpack_form_bin(base_bin, work_dir)
-        original_form = (work_dir / "Form.xml").read_bytes()
-        reference_xml = work_dir / "reference.xml"
-        dump_form_bin_to_xml(base_bin, reference_xml, model_xml_writer=dump_xml_from_paths)
-        reference_root = ET.parse(reference_xml).getroot()
-
-    # Module-only edits must preserve even unknown records and stream formatting.
-    if same_xml_section(root, reference_root):
-        return original_form
-    form_text = original_form.decode("utf-8-sig")
+    """Правка разобранной копии. Исходные байты и XML остаются для проверки."""
+    base.ensure_editable()
+    reference_root = base.xml
     if not same_xml_section(root.find("SerializationProfile"), reference_root.find("SerializationProfile")):
         return None
     attributes_changed = not same_xml_section(root.find("Attributes"), reference_root.find("Attributes"))
 
-    document = parse_list_stream(form_text)
+    document = base.document
     if not isinstance(document, list) or len(document) < 5 or not isinstance(document[1], list):
         return None
 
@@ -3538,7 +3531,7 @@ def patched_form_stream_from_base(
             key = (child.tag, child.get("name") or "")
             reference = reference_controls.get(key)
             original = records_by_key.get(key)
-            if reference is not None and original is not None and ET.tostring(child) == ET.tostring(reference):
+            if reference is not None and original is not None and same_xml_section(child, reference):
                 new_children.append(copy.deepcopy(original))
                 continue
             if reference is not None and original is not None:
@@ -3595,7 +3588,7 @@ def patched_form_stream_from_base(
                 continue
             reference = reference_attributes.get(name)
             original = original_records.get(name)
-            if reference is not None and original is not None and ET.tostring(attribute) == ET.tostring(reference):
+            if reference is not None and original is not None and same_xml_section(attribute, reference):
                 kept = copy.deepcopy(original)
                 if upgrade_compact_to_extended and len(kept) == 5:
                     kept = [kept[0], kept[1], "0", kept[2], kept[3], kept[4]]
@@ -3636,7 +3629,8 @@ def patched_form_stream_from_base(
 
     from onec_ordinary_forms.liststream import dumps_list_out_stream
 
-    return ("\ufeff" + dumps_list_out_stream(document)).encode("utf-8")
+    suffix = "\r\n" + base.trailing if base.trailing else ""
+    return ("\ufeff" + dumps_list_out_stream(document) + suffix).encode("utf-8")
 
 
 def control_child_elements(element: ET.Element) -> list[ET.Element]:
@@ -3702,7 +3696,7 @@ def panel_child_placements(element: ET.Element) -> dict[int, tuple[int | None, i
 def panel_without_page_content(element: ET.Element) -> bytes:
     """Serialize Panel stripping nested controls, Pages, and PagesRepresentation."""
 
-    clone = ET.fromstring(ET.tostring(element))
+    clone = clone_without_blank_text(element)
     for node in list(clone):
         if node.tag in ("Pages", "PagesRepresentation") or control_type_from_xml_tag(node.tag):
             clone.remove(node)
@@ -3855,7 +3849,7 @@ def patch_panel_page_titles(record: object, element: ET.Element, reference_eleme
 
 
 def control_without_leaf_patchables(element: ET.Element) -> bytes:
-    clone = ET.fromstring(ET.tostring(element))
+    clone = clone_without_blank_text(element)
     common = {"Title", "ToolTip", "Visible", "Position", "Events"}
     specific: dict[str, set[str]] = {
         "InputField": {
@@ -3894,7 +3888,7 @@ def patch_position(record: object, element: ET.Element, reference: ET.Element) -
         geom[index] = origin
         if edge is not None:
             geom[index + 2] = edge
-    if not same_xml_value(pos.find("Bindings"), old.find("Bindings")):
+    if not same_xml_section(pos.find("Bindings"), old.find("Bindings")):
         # Counted dimension records share the tail with page and layout data.
         # Editing one edge must never rewrite that tail as four fixed slots.
         delta = ET.Element("Position")
@@ -3905,7 +3899,7 @@ def patch_position(record: object, element: ET.Element, reference: ET.Element) -
             if len(current) != len(previous):
                 return False
             for binding, original in zip(current, previous):
-                if same_xml_value(binding, original):
+                if same_xml_section(binding, original):
                     continue
                 if tag == "DimensionBinding" and pos.get("dimensionProfile"):
                     # Replace a counted tail only if this profile reproduces
@@ -4067,7 +4061,7 @@ def patch_control_record(
 ) -> object | None:
     """Patch changed descendants of a control while keeping its own profile."""
 
-    if ET.tostring(element) == ET.tostring(reference_element):
+    if same_xml_section(element, reference_element):
         return copy.deepcopy(record)
     if element.tag == "Table":
         patched_table = patch_table_record(copy.deepcopy(record), element, reference_element, asset_root)
@@ -4112,7 +4106,7 @@ def patch_control_record(
         reference_child = reference_children.get((child_element.tag, name))
         new_place = placements.get(id(child_element), (None, None, None))
         old_place = ref_placements.get(id(reference_child), (None, None, None)) if reference_child is not None else (None, None, None)
-        if reference_child is not None and ET.tostring(child_element) == ET.tostring(reference_child):
+        if reference_child is not None and same_xml_section(child_element, reference_child):
             kept_child = copy.deepcopy(original_child)
             if new_place[:2] != old_place[:2] and isinstance(kept_child, list):
                 patch_child_geometry_page(kept_child, new_place[0], new_place[1])
@@ -4214,19 +4208,6 @@ def table_columns_container(record: object) -> list[object] | None:
     return None
 
 
-def same_xml_value(left: ET.Element | None, right: ET.Element | None) -> bool:
-    """Ignore indentation and tails when deciding which original fields to replace."""
-    if left is None or right is None:
-        return left is right
-    return (
-        left.tag == right.tag
-        and left.attrib == right.attrib
-        and (len(left) > 0 or left.text == right.text)
-        and len(left) == len(right)
-        and all(same_xml_value(a, b) for a, b in zip(left, right))
-    )
-
-
 def patch_table_column(
     record: object,
     element: ET.Element,
@@ -4246,7 +4227,7 @@ def patch_table_column(
 
     el_type = element.find("Type")
     ref_type = reference.find("Type")
-    type_changed = not same_xml_value(el_type, ref_type)
+    type_changed = not same_xml_section(el_type, ref_type)
     editor_changed = (element.findtext("EditorControl") or "") != (reference.findtext("EditorControl") or "")
     datapath_changed = (element.findtext("DataPath") or "") != (reference.findtext("DataPath") or "")
 
@@ -4259,14 +4240,14 @@ def patch_table_column(
         raw_editor = ORDINARY_CONTROL_CLASS_BY_GUID.get(clean_token(body[38]).lower(), "InputField") if len(body) > 38 else "InputField"
         editor_type = raw_editor or "InputField"
 
-    descriptor_changed = not same_xml_value(element.find("ValueDescriptor"), reference.find("ValueDescriptor"))
+    descriptor_changed = not same_xml_section(element.find("ValueDescriptor"), reference.find("ValueDescriptor"))
     changed_flags = [
         tag for tag in COLUMN_INPUT_FLAGS
         if element.find(tag) is not None and element.findtext(tag) != reference.findtext(tag)
     ]
-    events_changed = not same_xml_value(element.find("Events"), reference.find("Events"))
+    events_changed = not same_xml_section(element.find("Events"), reference.find("Events"))
     list_changed = any(
-        not same_xml_value(element.find(tag), reference.find(tag))
+        not same_xml_section(element.find(tag), reference.find(tag))
         for tag in ("ChoiceList", "ChoiceListMode")
     )
     descriptor = reference.findtext("ValueDescriptor")
@@ -4323,7 +4304,7 @@ def patch_table_column(
             ("PresentationIndex", 32), ("UsePicture", 33), ("Format", 34),
             ("DataPathMode", 37),
         )
-        if not same_xml_value(element.find(tag), reference.find(tag))
+        if not same_xml_section(element.find(tag), reference.find(tag))
     ]
     if element.get("order") != reference.get("order"):
         changed.append(5)
@@ -4337,7 +4318,7 @@ def patch_table_column(
 
 
 def table_without_patchable_sections(element: ET.Element) -> bytes:
-    clone = ET.fromstring(ET.tostring(element))
+    clone = clone_without_blank_text(element)
     # Keep layout metadata in the comparison. Edge edits use patch_position.
     position = clone.find("Position")
     if position is not None:
@@ -4441,7 +4422,7 @@ def patch_table_record(
         name = column.get("name") or ""
         reference = reference_columns.get(name)
         original = original_columns.get(name)
-        if reference is not None and original is not None and ET.tostring(column) == ET.tostring(reference):
+        if reference is not None and original is not None and same_xml_section(column, reference):
             new_columns.append(copy.deepcopy(original))
             continue
         if reference is not None and original is not None:
@@ -4469,29 +4450,37 @@ def build_bin(args: argparse.Namespace) -> None:
     root = ET.parse(xml_path).getroot()
     base_bin = Path(args.base) if getattr(args, "base", None) else None
     form_data: bytes | None = None
+    base = None
     if base_bin is not None:
         if root.find(".//Position[@anchors]") is not None:
-            raise ValueError("Use explicit Bindings with --base instead of anchors")
+            raise ValueError("Для --base сохраните явные Bindings. Сокращение anchors доступно для новых форм.")
         # Treat replaced sidecars as edits even if the filename stayed the same.
         for picture in root.iter("Picture"):
             filename = picture.get("file")
-            if filename and (asset_root / filename).is_file():
-                picture.set("sha256", sha256_bytes((asset_root / filename).read_bytes()))
-        auto_assign_missing_ids(root)
-        form_data = patched_form_stream_from_base(root, base_bin, asset_root)
+            if filename and (image := asset_path_in(asset_root, filename)).is_file():
+                picture.set("sha256", sha256_bytes(image.read_bytes()))
+        with tempfile.TemporaryDirectory(prefix="oof-base-") as directory:
+            base = read_source(base_bin.read_bytes(), Path(directory))
+        if same_xml_section(root, base.xml):
+            form_data = base.form
+        else:
+            auto_assign_missing_ids(root)
+            form_data = patched_form_stream_from_base(root, base, asset_root)
     if form_data is None:
+        if base and base.trailing:
+            raise ValueError("Полная пересборка может потерять дополнительные записи формы")
         form_data = form_stream_from_object_xml(root, asset_root, auto_assign_ids=True)
-    module_data = module_data_from_xml(root, asset_root)
-    if not module_data and base_bin is not None:
-        with tempfile.TemporaryDirectory(prefix="onec-ordinary-module-") as temp_dir:
-            unpack_form_bin(base_bin, Path(temp_dir))
-            module_path = Path(temp_dir) / "Module.bsl"
-            module_data = module_path.read_bytes() if module_path.exists() else b""
-    bin_data = build_form_bin_container(
-        form_data,
-        module_data,
-        file_times=container_file_times_from_xml(root),
-    )
+    module_path = asset_root / "Module.bsl"
+    module_data = base.module if base and not module_path.exists() else module_data_from_xml(root, asset_root)
+    if base and form_data == base.form and module_data == base.module and root.attrib == base.xml.attrib:
+        # В том числе сохраняем нестандартную разбивку на блоки и заполнение оглавления.
+        bin_data = base.binary
+    else:
+        if base:
+            base.ensure_editable()
+        bin_data = build_form_bin_container(
+            form_data, module_data, file_times=container_file_times_from_xml(root),
+        )
     out_bin.parent.mkdir(parents=True, exist_ok=True)
     verify = getattr(args, "verify", False)
     protect = base_bin is not None and not getattr(args, "allow_layout_loss", True)
@@ -4505,20 +4494,15 @@ def build_bin(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(dir=out_bin.parent, prefix=".oof-") as work:
         candidate = Path(work) / "Form.bin"
         candidate.write_bytes(bin_data)
-        check_xml = Path(work) / "result.xml"
-        dump_form_bin_to_xml(candidate, check_xml, model_xml_writer=dump_xml_from_paths)
-        result = ET.parse(check_xml).getroot()
-        problems = verify_requested(root, result, asset_root) if verify else []
-        if verify and (asset_root / "Module.bsl").is_file():
-            expected_module = (asset_root / "Module.bsl").read_bytes()
-            saved_module = check_xml.with_suffix("") / "Module.bsl"
-            actual_module = saved_module.read_bytes() if saved_module.exists() else b""
-            if expected_module.removeprefix(b"\xef\xbb\xbf") != actual_module.removeprefix(b"\xef\xbb\xbf"):
-                problems.append("Содержимое Module.bsl изменилось при сборке")
-        if protect:
-            original = Path(work) / "original.xml"
-            dump_form_bin_to_xml(base_bin, original, model_xml_writer=dump_xml_from_paths)
-            problems.extend(compare_layout(ET.parse(original).getroot(), result))
+        checked = read_source(candidate.read_bytes(), Path(work) / "result")
+        problems = verify_requested(root, checked.xml, asset_root) if verify else []
+        if verify and root.find(".//Position[@anchors]") is not None:
+            from .layout import verify_anchors
+            problems.extend(verify_anchors(root, checked.xml))
+        if verify and module_data.removeprefix(b"\xef\xbb\xbf") != checked.module.removeprefix(b"\xef\xbb\xbf"):
+            problems.append("Содержимое Module.bsl изменилось при сборке")
+        if protect and base:
+            problems.extend(compare_layout(base.xml, checked.xml))
         if problems:
             for problem in problems:
                 print(f"Ошибка проверки: {problem}", file=sys.stderr)
@@ -4546,73 +4530,105 @@ def pack_bin(args: argparse.Namespace) -> None:
 
 
 def dump_bin(args: argparse.Namespace) -> None:
-    dump_form_bin_to_xml(
-        Path(args.bin),
-        Path(args.out),
-        model_xml_writer=dump_xml_from_paths,
-        metadata_json=Path(args.metadata_json) if args.metadata_json else None,
-    )
+    out = Path(args.out)
+    assets = out.with_suffix("")
+    source = read_source(Path(args.bin).read_bytes(), assets,
+                         Path(args.metadata_json) if args.metadata_json else None)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if not source.module and (assets / "Module.bsl").exists():
+        raise ValueError("В исходнике нет модуля, а в каталоге уже есть Module.bsl. Задайте новый путь XML.")
+    if source.module:
+        assets.mkdir(parents=True, exist_ok=True)
+        asset_path_in(assets, "Module.bsl").write_bytes(source.module)
+    write_pretty_xml(source.xml, out)
+
+
+class CommandParser(argparse.ArgumentParser):
+    def __init__(self, **kwargs):
+        super().__init__(add_help=False, **kwargs)
+        self._positionals.title = "Аргументы"
+        self._optionals.title = "Параметры"
+        self.add_argument("-h", "--help", action="help", help="Показать справку")
+
+    def format_help(self):
+        return super().format_help().replace("usage: ", "Вызов ", 1)
+
+    def format_usage(self):
+        return super().format_usage().replace("usage: ", "Вызов ", 1)
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(2, f"Ошибка параметров — {message}\n")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    from . import __version__
+    from .quick import register
+    from lxml import etree
 
-    build_bin_parser = subparsers.add_parser("build-bin")
-    build_bin_parser.add_argument("--xml", required=True, help="Form.xml produced by dump-bin")
-    build_bin_parser.add_argument("--out-bin", required=True, help="Rebuilt ordinary form Form.bin")
-    build_bin_parser.add_argument("--asset-root", help="Directory with Module.bsl and extracted assets")
+    parser = CommandParser(prog="ordinary-forms", description="Обычные формы 1С")
+    parser.add_argument("--version", action="version", version=__version__, help="Показать версию")
+    subparsers = parser.add_subparsers(dest="command", required=True, title="Команды", metavar="команда")
+    register(subparsers, build_bin, dump_bin)
+
+    build_bin_parser = subparsers.add_parser("build-bin", help="Сборка с дополнительными параметрами")
+    build_bin_parser.add_argument("--xml", required=True, help="Путь к исходному XML")
+    build_bin_parser.add_argument("--out-bin", required=True, help="Выходной файл формы")
+    build_bin_parser.add_argument("--asset-root", help="Папка модуля и ресурсов")
 
     build_bin_parser.add_argument(
         "--base",
-        help="Original Form.bin: keep untouched platform records byte-identical and patch only edited objects",
+        help="Исходный Form.bin для точечной правки",
     )
     build_bin_parser.add_argument(
         "--allow-layout-loss",
         action="store_true",
-        help="Allow losing element bindings or DefaultButton flags when rebuilding with --base",
+        help="Разрешить изменение привязок и кнопки по умолчанию",
     )
-    build_bin_parser.add_argument("--verify", action="store_true", help="Read back controls, editor settings and handlers before replacing the output")
+    build_bin_parser.add_argument("--verify", action="store_true", help="Повторно разобрать и проверить результат до записи")
     build_bin_parser.set_defaults(func=build_bin)
 
-    validate_parser = subparsers.add_parser("validate")
-    validate_parser.add_argument("--xml", required=True, help="Form.xml to validate")
-    validate_parser.add_argument("--schema", help="Override ordinary-form XSD path")
+    validate_parser = subparsers.add_parser("validate", help="Сверить XML со схемой")
+    validate_parser.add_argument("--xml", required=True, help="Проверяемый XML")
+    validate_parser.add_argument("--schema", help="Путь к другой схеме XSD")
     validate_parser.set_defaults(func=validate_xml)
 
-    schemas_parser = subparsers.add_parser("schemas")
+    schemas_parser = subparsers.add_parser("schemas", help="Показать пути к схемам")
     schemas_parser.set_defaults(func=list_schemas)
 
-    format_parser = subparsers.add_parser("format-xml")
-    format_parser.add_argument("--xml", required=True, help="XML or XSD file to rewrite with stable pretty formatting")
+    format_parser = subparsers.add_parser("format-xml", help="Форматировать XML на месте")
+    format_parser.add_argument("--xml", required=True, help="Путь к XML или XSD")
     format_parser.set_defaults(func=format_xml)
 
-    scan_parser = subparsers.add_parser("scan-corpus")
-    scan_parser.add_argument("--root", required=True, help="Directory with .epf/.erf files")
-    scan_parser.add_argument("--name-regex", help="Optional regex filter for relative paths")
-    scan_parser.add_argument("--limit", type=int, help="Limit selected files after sorting/filtering")
-    scan_parser.add_argument("--exported-root", help="Optional ibcmd-exported directory to classify")
-    scan_parser.add_argument("--out-json", help="Write JSON report instead of stdout")
+    scan_parser = subparsers.add_parser("scan-corpus", help="Составить отчёт по каталогу")
+    scan_parser.add_argument("--root", required=True, help="Папка с обработками и отчётами")
+    scan_parser.add_argument("--name-regex", help="Регулярное выражение для путей")
+    scan_parser.add_argument("--limit", type=int, help="Ограничение числа файлов")
+    scan_parser.add_argument("--exported-root", help="Папка с результатом выгрузки ibcmd")
+    scan_parser.add_argument("--out-json", help="Файл отчёта JSON")
     scan_parser.set_defaults(func=scan_corpus)
 
-    unpack_bin_parser = subparsers.add_parser("unpack-bin")
-    unpack_bin_parser.add_argument("--bin", required=True, help="Ordinary form Form.bin")
-    unpack_bin_parser.add_argument("--out-dir", required=True, help="Directory for Form.xml, Module.bsl, and container metadata")
+    unpack_bin_parser = subparsers.add_parser("unpack-bin", help="Извлечь потоки контейнера")
+    unpack_bin_parser.add_argument("--bin", required=True, help="Исходный Form.bin")
+    unpack_bin_parser.add_argument("--out-dir", required=True, help="Папка для внутренних потоков и описания контейнера")
     unpack_bin_parser.set_defaults(func=unpack_bin)
 
-    pack_bin_parser = subparsers.add_parser("pack-bin")
-    pack_bin_parser.add_argument("--parts-dir", required=True, help="Directory created by unpack-bin")
-    pack_bin_parser.add_argument("--out-bin", required=True, help="Rebuilt ordinary form Form.bin")
+    pack_bin_parser = subparsers.add_parser("pack-bin", help="Упаковать потоки контейнера")
+    pack_bin_parser.add_argument("--parts-dir", required=True, help="Каталог из unpack-bin")
+    pack_bin_parser.add_argument("--out-bin", required=True, help="Выходной файл формы")
     pack_bin_parser.set_defaults(func=pack_bin)
 
-    dump_bin_parser = subparsers.add_parser("dump-bin")
-    dump_bin_parser.add_argument("--bin", required=True, help="Ordinary form Form.bin")
+    dump_bin_parser = subparsers.add_parser("dump-bin", help="Разбор с дополнительными параметрами")
+    dump_bin_parser.add_argument("--bin", required=True, help="Исходный Form.bin")
     dump_bin_parser.add_argument("--metadata-json")
-    dump_bin_parser.add_argument("--out", required=True, help="Form.xml output path")
+    dump_bin_parser.add_argument("--out", required=True, help="Выходной путь к XML")
     dump_bin_parser.set_defaults(func=dump_bin)
 
     args = parser.parse_args()
-    args.func(args)
+    try:
+        args.func(args)
+    except (ValueError, OSError, ET.ParseError, etree.LxmlError) as exc:
+        parser.exit(2, f"Ошибка — {str(exc)[:400]}\n")
 
 
 if __name__ == "__main__":

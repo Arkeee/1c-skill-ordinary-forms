@@ -317,9 +317,8 @@ def form_stream_from_object_xml(
         raise ValueError("Expected public ordinary form XML root <Form>")
 
     anchored = root.findall(".//Position[@anchors]")
-    if anchored and (root.find("SerializationProfile") is not None
-                     or anchored != root.findall("./Pages/Page/*/Position[@anchors]")):
-        raise ValueError("Position anchors requires top-level controls of a new form")
+    if anchored and root.find(".//SerializationProfile") is not None:
+        raise ValueError("Для формы с профилем используйте подробные Bindings")
     if auto_assign_ids:
         auto_assign_missing_ids(root)
 
@@ -662,9 +661,12 @@ def root_panel_info(
     page_title = localized_text_record(page_title_text)
     page_layout = (root_layout or {}).get("rootPageLayout")
     dependency_profile = (root_layout or {}).get("rootPanelDependencies")
-    if dependency_profile is None and controls and not root_layout:
-        dependency_profile = parent_dependencies(controls)
-    dependency_tail = [] if isinstance(dependency_profile, list) else ["0", "0"]
+    if not isinstance(dependency_profile, list):
+        dependency_profile = parent_dependencies(controls or [])
+    elif root_layout.get("rootPanelPageCapacity"):
+        # Профили старой выгрузки без пустой начальной группы.
+        if sum(isinstance(entry, str) for entry in dependency_profile) == 5:
+            dependency_profile = ["0", *dependency_profile]
     current_page_index = str((root_layout or {}).get("rootPanelCurrentPageIndex", "1"))
     max_right, max_bottom = controls_extent(controls or [])
     if max_right and max_bottom:
@@ -717,20 +719,7 @@ def root_panel_info(
         [
             root_panel_base_info_record(root_layout),
             "26",
-            "0",
-            *(dependency_profile if isinstance(dependency_profile, list) else [
-                "2",
-                ["0", "3", "1"],
-                ["0", "4", "1"],
-                "2",
-                ["0", "2", "2"],
-                ["0", "3", "2"],
-                "3",
-                ["0", "2", "3"],
-                ["0", "3", "3"],
-                ["0", "4", "3"],
-            ]),
-            *dependency_tail,
+            *dependency_profile,
             page_style_group_record("1"),
             str((root_layout or {}).get("rootPanelPageStateFlag", "0")),
             current_page_index,
@@ -1457,7 +1446,6 @@ def control_stream_from_xml_with_page(
     control_template = control_templates.get((control_type, object_id)) or control_templates.get((control_type, name))
     title = get_multilang_text(element, "Title")
     title_record = localized_text_record(title or name)
-    info = control_info_from_xml(element, name, control_type, asset_root, attribute_type_patterns, control_template)
     data_path = (element.findtext("DataPath") or "").strip()
     if not data_path and control_type in DATA_BOUND_CONTROL_TYPES and name in (attribute_slots or {}):
         data_path = name
@@ -1530,13 +1518,15 @@ def control_stream_from_xml_with_page(
                     control_templates,
                     page_number,
                     page_child_order,
-                    child_parent_size,
+                    panel_content_size(element) if child.find("Position[@anchors]") is not None else child_parent_size,
                     control_ids_by_name=control_ids_by_name,
                 )
                 if child_stream:
                     children_by_id.append((int(child_stream[1]), child_stream))
                     page_child_order += 1
     children = [child for _, child in sorted(children_by_id, key=lambda item: item[0])]
+    info = control_info_from_xml(element, name, control_type, asset_root, attribute_type_patterns,
+                                 control_template, children=children)
     child_table: list[object] = [str(len(children)), *children]
     if control_type == "Chart":
         return [class_id, object_id, info, chart_presentation_record(element, title_record, control_actions_from_xml(element, control_type)), geometry, metadata, child_table]
@@ -1626,6 +1616,8 @@ def control_info_from_xml(
     asset_root: Path | None,
     attribute_type_patterns: dict[str, list[object]],
     control_template: dict[str, object] | None = None,
+    *,
+    children: list[object] | None = None,
 ) -> list[object]:
     title = get_multilang_text(element, "Title")
     title_record = localized_text_record(title or name)
@@ -1636,7 +1628,7 @@ def control_info_from_xml(
         replace_first_localized_text_record(info, title_record)
         return info
     if control_type == "Panel":
-        return panel_control_info_from_xml(element, title_record, actions)
+        return panel_control_info_from_xml(element, title_record, actions, children or [])
     if control_type == "ActiveXControl":
         return active_x_control_info(element, actions)
     if control_type == "Button":
@@ -1780,7 +1772,19 @@ def panel_pages_representation_code(element: ET.Element, *, default: str) -> str
     return PANEL_PAGES_REPR_CODES.get(key, raw if raw.isdigit() else default)
 
 
-def panel_control_info_from_xml(element: ET.Element, title_record: list[object], actions: list[object]) -> list[object]:
+def panel_content_size(panel: ET.Element) -> tuple[str, str] | None:
+    """Рабочая область стандартной панели с горизонтальными закладками."""
+    size = position_size(panel.find("Position"))
+    if not size:
+        return None
+    mode = panel_pages_representation_code(panel, default="1")
+    if mode not in {"1", "2"}:
+        raise ValueError("Для панели без горизонтальных закладок задайте подробные Bindings")
+    return panel_extent_value(size[0], 2), panel_extent_value(size[1], 20)
+
+
+def panel_control_info_from_xml(element: ET.Element, title_record: list[object],
+                                actions: list[object], children: list[object]) -> list[object]:
     descriptor = CORE_CONTROL_INFO_DESCRIPTORS["Panel"]
     pages = element.find("Pages")
     page_nodes = pages.findall("Page") if pages is not None else []
@@ -1800,7 +1804,12 @@ def panel_control_info_from_xml(element: ET.Element, title_record: list[object],
         position_records.extend(
             panel_position_records(page_count, width, height, mode="4")[existing_pages * 4 :]
         )
-    dependency_profile = panel_dependency_profile_from_xml(serialization, page_capacity)
+    dependency_profile = panel_dependency_profile_from_xml(serialization)
+    if not dependency_profile:
+        dependency_profile = parent_dependencies(children)
+    elif len(serialization.findall("DependencyGroup")) < 6:
+        # Старые выгрузки записывали две последние нулевые группы отдельно.
+        dependency_profile.extend(["0", "0"])
     pages_repr = panel_pages_representation_code(element, default="0" if serialization is not None else "1")
     return [
         descriptor.info_kind,
@@ -1808,8 +1817,6 @@ def panel_control_info_from_xml(element: ET.Element, title_record: list[object],
             panel_base_info_record_for_serialization(element, serialization),
             "26",
             *dependency_profile,
-            "0",
-            "0",
             page_style_group_record("1"),
             pages_repr,
             "1",
@@ -1835,44 +1842,6 @@ def panel_control_info_from_xml(element: ET.Element, title_record: list[object],
     ]
 
 
-def panel_control_slot_profile() -> list[object]:
-    return [
-        "12",
-        ["0", "8", "1"],
-        ["0", "19", "1"],
-        ["0", "25", "1"],
-        ["0", "26", "1"],
-        ["0", "28", "1"],
-        ["0", "29", "1"],
-        ["0", "30", "1"],
-        ["0", "31", "1"],
-        ["0", "33", "1"],
-        ["0", "39", "1"],
-        ["0", "40", "1"],
-        ["0", "41", "1"],
-        "0",
-        "18",
-        ["0", "7", "3"],
-        ["0", "8", "3"],
-        ["0", "10", "3"],
-        ["0", "19", "3"],
-        ["0", "21", "3"],
-        ["0", "23", "3"],
-        ["0", "25", "3"],
-        ["0", "26", "3"],
-        ["0", "27", "3"],
-        ["0", "28", "3"],
-        ["0", "29", "3"],
-        ["0", "30", "3"],
-        ["0", "31", "3"],
-        ["0", "32", "3"],
-        ["0", "33", "3"],
-        ["0", "39", "3"],
-        ["0", "40", "3"],
-        ["0", "41", "3"],
-    ]
-
-
 PANEL_PROFILE_DIMENSION_CODES = {
     "top": "0",
     "bottom": "1",
@@ -1894,12 +1863,10 @@ def panel_serialization_page_capacity(serialization: ET.Element | None) -> int |
     return page_capacity if page_capacity > 0 else None
 
 
-def panel_dependency_profile_from_xml(serialization: ET.Element | None, page_capacity: int) -> list[object]:
+def panel_dependency_profile_from_xml(serialization: ET.Element | None) -> list[object]:
     if serialization is None:
-        return ["1", ["0", str(page_capacity), "1"], *panel_control_slot_profile()]
+        return []
     groups = sorted(serialization.findall("DependencyGroup"), key=lambda node: int(node.get("order", "0") or "0"))
-    if not groups:
-        return ["1", ["0", str(page_capacity), "1"], *panel_control_slot_profile()]
     result: list[object] = []
     for group in groups:
         dependencies: list[list[object]] = []
@@ -5045,13 +5012,20 @@ def bool_text_as_record(element: ET.Element, tag: str, *, default: bool) -> str:
     return "1" if default else "0"
 
 
+def asset_path_in(root: Path, name: str | Path) -> Path:
+    path = (root / name).resolve()
+    if Path(name).is_absolute() or not path.is_relative_to(root.resolve()):
+        raise ValueError("Путь к ресурсу должен находиться внутри каталога формы")
+    return path
+
+
 def picture_payload_from_xml(picture: ET.Element | None, asset_root: Path | None) -> str:
     if picture is None or asset_root is None:
         return ""
     file_name = picture.get("file")
     if not file_name:
         return ""
-    image_path = asset_root / file_name
+    image_path = asset_path_in(asset_root, file_name)
     if not image_path.exists():
         return ""
     return wrap_base64_payload(base64.b64encode(image_path.read_bytes()).decode("ascii"))
@@ -5151,7 +5125,12 @@ def geometry_stream_from_xml(
                 edge = index + int(use_far)
                 offset = geometry_delta(value, size) if use_far else value
                 bindings[index + i][1] = ["2", "0", str(edge), offset]
-        has_explicit_geometry_bindings = True
+        # У версии 8 четыре счётчика зависимостей и семь чисел раскладки.
+        # Лишний ноль здесь смещает номер вкладки при чтении Конфигуратором.
+        page = str(page_index or 0)
+        return ["8", left, top, right, bottom, layout_mode, *bindings, *dimensions, "0", "0",
+                *layout_group_tail(layout_group, layout_order, page, str(page_order or 0),
+                                   layout_next_order, page, page)]
     if not has_explicit_geometry_bindings:
         if page_index is not None and page_order is not None:
             bindings, dimensions = default_paged_geometry_bindings(object_id, right, bottom, left, top)

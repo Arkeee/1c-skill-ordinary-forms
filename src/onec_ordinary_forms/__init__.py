@@ -1,4 +1,4 @@
-"""Tools for decomposing and rebuilding 1C ordinary forms."""
+"""Разбор и сборка обычных форм 1С."""
 
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ __all__ = [
     "validate_form_xml",
 ]
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 
 def dump_form_bin(form_bin: str | Path, out_xml: str | Path, metadata_json: str | Path | None = None) -> None:
-    """Dump ordinary ``Form.bin`` into public ``Form.xml`` plus sidecars."""
+    """Выгрузить XML формы и соседний каталог с модулем и ресурсами."""
 
     from onec_ordinary_forms.cli import dump_bin
 
@@ -35,11 +35,7 @@ def build_form_bin(
     asset_root: str | Path | None = None,
     base_bin: str | Path | None = None,
 ) -> None:
-    """Build ordinary ``Form.bin`` from public ``Form.xml`` and sidecars.
-
-    ``base_bin`` keeps untouched platform records byte-identical and patches
-    only the objects edited in XML (surgical rebuild of an existing form).
-    """
+    """Собрать Form.bin из XML. Для существующей формы передайте оригинал в base_bin."""
 
     from onec_ordinary_forms.cli import build_bin
 
@@ -54,7 +50,7 @@ def build_form_bin(
 
 
 def validate_form_xml(xml: str | Path, schema: str | Path | None = None) -> None:
-    """Validate ordinary form object XML against the bundled XSD schema."""
+    """Сверить XML формы со схемой."""
 
     from onec_ordinary_forms.cli import validate_xml_file
 

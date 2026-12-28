@@ -41,7 +41,7 @@ Scratch directory; defaults to a temp folder.
 Keep the scratch directory.
 
 .EXAMPLE
-pwsh tools/platform_validate_config.ps1 -IbPath work/ib/upp -ConfigRoot UPP `
+pwsh tools/platform_validate_config.ps1 -IbPath work/ib/test -ConfigRoot work/config `
   -ObjectPath "AccumulationRegisters\НДСЗаписиКнигиПокупок" -FormBin work/rebuilt.bin
 #>
 [CmdletBinding()]

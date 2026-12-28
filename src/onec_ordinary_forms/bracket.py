@@ -46,7 +46,10 @@ def read_bracket_text(path: Path) -> str:
 
 
 def extract_control_index_from_bracket(text: str) -> dict[str, object]:
-    root = parse_bracket_text(text, allow_trailing=True)
+    return control_index_from_root(parse_bracket_text(text, allow_trailing=True))
+
+
+def control_index_from_root(root: object) -> dict[str, object]:
     pages = _extract_pages(root)
     props = _extract_props(root)
     model = parse_ordinary_form_model(root)
@@ -152,15 +155,12 @@ def _all_atoms(value: object) -> list[str]:
 
 
 def _extract_pages(root: object) -> list[str]:
-    pages: list[str] = []
     for node in _walk_lists(root):
         if len(node) >= 3 and str(node[0]) == "1" and str(node[1]) == "1" and isinstance(node[2], list):
             if len(node[2]) >= 2 and _clean(node[2][0]) == "ru":
                 title = _clean(node[2][1])
-                if title and title not in pages:
-                    pages.append(title)
-    if pages:
-        return pages[:1]
+                if title:
+                    return [title]
     for atom in _all_atoms(root):
         text = _clean(atom)
         if text and _human_text(text):

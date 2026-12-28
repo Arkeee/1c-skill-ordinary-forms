@@ -47,12 +47,14 @@ def parse_ordinary_form_model(root: object) -> OrdinaryFormModel:
     if not isinstance(root, list):
         return OrdinaryFormModel([])
     controls: list[OrdinaryControl] = []
-    for node in _walk_lists(root):
-        if not _is_control_node(node):
-            continue
-        if _has_control_ancestor(root, node):
-            continue
-        controls.append(_parse_control(node))
+    # Содержимое найденного элемента уже обходит _parse_control.
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if _is_control_node(node):
+            controls.append(_parse_control(node))
+        else:
+            pending.extend(item for item in reversed(node) if isinstance(item, list))
     return OrdinaryFormModel(controls)
 
 
@@ -87,34 +89,11 @@ def _is_control_node(node: object) -> bool:
     return (
         isinstance(node, list)
         and len(node) >= 5
+        and isinstance(node[0], str)
         and ordinary_control_type(node[0]) != ""
         and _metadata_name(node) != ""
         and any(_looks_like_geometry(child) for child in node)
     )
-
-
-def _has_control_ancestor(root: object, target: list[object]) -> bool:
-    path = _path_to_identity(root, target)
-    if path is None:
-        return False
-    current = root
-    for index in path[:-1]:
-        if isinstance(current, list):
-            current = current[index]
-            if current is not target and _is_control_node(current):
-                return True
-    return False
-
-
-def _path_to_identity(value: object, target: list[object], path: tuple[int, ...] = ()) -> tuple[int, ...] | None:
-    if value is target:
-        return path
-    if isinstance(value, list):
-        for index, child in enumerate(value):
-            found = _path_to_identity(child, target, path + (index,))
-            if found is not None:
-                return found
-    return None
 
 
 def _walk_lists(value: object) -> list[list[object]]:

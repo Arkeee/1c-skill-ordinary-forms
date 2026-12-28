@@ -1,88 +1,34 @@
-# Development Notes
+# Разработка и проверка изменений
 
-This repository is intentionally small while the ordinary-form model is still
-being discovered.
+[Устройство пакета](architecture.md) · [Заметки об исследовании](research-map.md) · [Проверка форм](validation.md)
 
-## Target Model
+В активном окружении Python 3.10+ из корня проекта выполните команды.
 
-The XML package should represent ordinary forms as an object model:
-
-- form properties and module reference;
-- attributes with decoded `TypeDomainPattern`;
-- nested pages and controls;
-- geometry and bindings with readable targets and sides;
-- button actions;
-- picture sidecars as files;
-- no public low-level `ListStream`, `FormBin`, `LogicalStream`, or binary
-  placeholder nodes.
-
-The parser/writer boundary is internal: object XML is the source format, and
-the package code is responsible for translating that model to and from the
-platform list/bracket stream.
-
-## Verification Loop
-
-For changes that affect build or rebuild behavior:
-
-1. Run unit tests.
-2. Run CLI smoke.
-3. Use a local private fixture to dump and rebuild.
-4. Validate the rebuilt EPF/ERF by asking the platform to dump it with
-   `tools/platform_validate_epf.sh`.
-5. Do not commit the private fixture, compiled EPF, license data, or local logs.
-
-`ibcmd config load` plus `ibcmd config check` is useful for metadata-level
-checks, but it is not sufficient for ordinary `Form.bin` writer validation: it
-can accept an EPF whose ordinary form later fails with "Ошибка формата потока".
-The stricter check is Designer batch mode:
-
-```bash
-export NETHASP_INI_PATH="<local-nethasp.ini>"
-tools/platform_validate_epf.sh /path/to/processor.epf
+```powershell
+python -m pip install -e ".[dev]"
+python -m pytest -q
+ordinary-forms build examples/tabs/Form.xml -o work/tabs.bin
+ordinary-forms lint work/tabs.bin --size 1200x720
+ordinary-forms build examples/authoring/Form.xml -o work/example.bin
+git diff --check
 ```
 
-The script runs 1C 8.5 in the amd64 container and executes
-`/DumpExternalDataProcessorOrReportToFiles`. That platform command
-deserializes ordinary `Form.bin` deeply enough to reject malformed bracket/list
-streams. Logs and generated dumps stay under ignored `scan-output/`.
+## Вызов из Python
 
-For documentation-only changes, run at least the unit tests that protect the
-public XML contract and the CLI smoke checks. Full platform validation is not
-required unless the change affects parser, writer, schema, or packaging
-behavior.
+```python
+from onec_ordinary_forms import build_form_bin, dump_form_bin, validate_form_xml
 
-## GitHub Automation
+dump_form_bin("Form.bin", "work/Form.xml")
+validate_form_xml("work/Form.xml")
+build_form_bin("work/Form.xml", "work/result.bin", base_bin="Form.bin")
+```
 
-The repository has two GitHub Actions workflows:
+Эти функции сохраняют поведение прежних версий. Для автоматической сверки после сборки используйте `ordinary-forms build` или `build-bin --verify`. У `build_form_bin` нет параметра `verify`.
 
-- `CI` runs on pushes to `main`, pull requests, and manual dispatch. It tests
-  Python 3.10, 3.11, and 3.12, then runs CLI smoke, builds the package, checks
-  the built artifacts with `twine`, and uploads the Python 3.12 artifacts.
-- `Release` runs on `v*` tags and manual dispatch with a tag input. It checks
-  out the requested tag, installs release dependencies, runs tests and smoke,
-  builds the package, checks artifacts, and publishes them to the GitHub
-  release for that tag.
+## Сравнение времени
 
-For a normal release:
+Для отчёта 1.1 файлы отсортированы по убыванию размера и пути при равенстве. Использованы индексы 4, 50, 100, 250, 450, 750, 1200, 1750, 2000, 2350 от нуля. В каждой версии в отдельном процессе повторили три серии на этих же десяти файлах. Для каждого файла в новом временном каталоге измерили `time.perf_counter` до и после `dump_form_bin` и после `cli.build_bin` с `base`, `verify=True` и `allow_layout_loss=False`. Правки не вносились. Для каждой серии сложили времена десяти файлов, затем взяли медиану трёх сумм.
 
-1. Bump `pyproject.toml`, `src/onec_ordinary_forms/__init__.py`, and README
-   status.
-2. Run local tests, smoke, package build, `twine check`, and leak scan.
-3. Commit the release bump.
-4. Create and push an annotated `vX.Y.Z` tag.
-5. Let the `Release` workflow publish wheel and sdist assets.
+## Подготовка выпуска
 
-The workflow publishes only package artifacts from `dist/`. It does not use
-private EPF/ERF fixtures, platform containers, license files, or local corpus
-exports.
-
-## Next Refactor
-
-Split `src/onec_ordinary_forms/cli.py` into:
-
-- `model.py`
-- `xml_dump.py`
-- `bracket_writer.py`
-- `assets.py`
-- `types.py`
-- `cli.py`
+Сверьте номер версии в `pyproject.toml`, `__init__.py` и выводе `ordinary-forms --version`. Проверьте установку из чистого архива, обе команды запуска и доступность XSD. Включайте только синтетические примеры и обезличенные результаты. Проверьте `git diff --cached --check` и состав архива до публикации.

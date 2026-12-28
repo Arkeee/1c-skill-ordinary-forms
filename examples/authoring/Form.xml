@@ -19,7 +19,7 @@
   <Pages>
     <Page name="Основная">
       <CommandBar name="КоманднаяПанель1">
-        <Position left="0" top="0" width="760" height="25"/>
+        <Position left="0" top="0" width="760" height="25" anchors="left right top"/>
         <Buttons>
           <Groups>
             <Group>
@@ -32,7 +32,7 @@
         </Buttons>
       </CommandBar>
       <Panel name="ПанельРезультата">
-        <Position left="8" top="33" width="744" height="479"/>
+        <Position left="8" top="33" width="744" height="479" anchors="left top right bottom"/>
         <Events>
           <Event name="ПриСменеСтраницы">ПанельРезультатаПриСменеСтраницы</Event>
         </Events>
@@ -43,14 +43,14 @@
               <Events>
                 <Event name="onclick">ТаблицаОбъектовHTMLonclick</Event>
               </Events>
-              <Position left="8" top="8" width="728" height="431"/>
+              <Position left="8" top="8" width="728" height="431" anchors="left top right bottom"/>
             </HTMLDocumentField>
           </Page>
           <Page name="СтраницаНастройкаКолонок">
             <Title><Item lang="ru">Настройка колонок</Item></Title>
             <Table name="НастройкаКолонок">
               <DataPath>СоставКолонок</DataPath>
-              <Position left="8" top="8" width="728" height="431"/>
+              <Position left="8" top="8" width="728" height="431" anchors="left top right bottom"/>
               <Columns>
                 <Column name="Включена">
                   <Title><Item lang="ru">Вкл.</Item></Title>

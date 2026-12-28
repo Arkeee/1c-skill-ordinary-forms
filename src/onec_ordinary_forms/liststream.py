@@ -8,6 +8,7 @@ does not copy platform code.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 
 
 class ListStreamParseError(ValueError):
@@ -34,13 +35,32 @@ def parse_list_stream(text: str, *, allow_trailing: bool = False) -> object:
 
 
 def parse_list_stream_document(text: str, *, allow_trailing: bool = False) -> ListStreamDocument:
-    tokens = tokenize(text)
-    parser = _Parser(tokens)
-    value = parser.parse_value()
-    if parser.index != len(tokens) and not allow_trailing:
-        raise ListStreamParseError(f"Unexpected trailing token: {tokens[parser.index].value}")
-    trailing = text[tokens[parser.index].start :] if parser.index < len(tokens) else ""
-    return ListStreamDocument(value=value, trailing=trailing)
+    # Строим дерево за один проход, без массива Token для каждого разделителя.
+    stack: list[tuple[list, str]] = []
+    values: list = []
+    for value, start in _scan(text):
+        if not stack and values:
+            if allow_trailing:
+                return ListStreamDocument(values[0], text[start:])
+            raise ListStreamParseError(f"Unexpected trailing token: {value}")
+        if value in ("{", "["):
+            child = []
+            values.append(child)
+            stack.append((values, "}" if value == "{" else "]"))
+            values = child
+        elif value in ("}", "]"):
+            if not stack or value != stack[-1][1]:
+                raise ListStreamParseError(f"Unexpected token: {value}")
+            values, _ = stack.pop()
+        elif value != ",":
+            values.append(value)
+        elif not stack:
+            raise ListStreamParseError("Unexpected token: ,")
+    if stack:
+        raise ListStreamParseError(f"Missing closing {stack[-1][1]}")
+    if not values:
+        raise ListStreamParseError("Unexpected end of input")
+    return ListStreamDocument(values[0], "")
 
 
 def dumps(value: object) -> str:
@@ -78,69 +98,18 @@ def dumps_list_out_stream(value: object) -> str:
     return "".join(parts)
 
 
+# Кавычки внутри строк удваиваются. У base64 переносы строк входят в значение.
+_TOKEN = re.compile(r'#base64:[^{}\[\],]*|"[^"]*(?:""[^"]*)*"|[{}\[\],]|[^\s"{}\[\],][^\s{}\[\],]*|"')
+
+
+def _scan(text: str):
+    for match in _TOKEN.finditer(text):
+        value = match[0]
+        if value == '"':
+            raise ListStreamParseError("Unterminated string literal")
+        yield value, match.start()
+
+
 def tokenize(text: str) -> list[Token]:
-    tokens: list[Token] = []
-    index = 0
-    while index < len(text):
-        char = text[index]
-        if char.isspace():
-            index += 1
-            continue
-        if char in "{}[],":
-            tokens.append(Token(char, char, index, index + 1))
-            index += 1
-            continue
-        if char == '"':
-            start = index
-            index += 1
-            while index < len(text):
-                current = text[index]
-                index += 1
-                if current == '"':
-                    if index < len(text) and text[index] == '"':
-                        index += 1
-                        continue
-                    break
-            else:
-                raise ListStreamParseError("Unterminated string literal")
-            tokens.append(Token("atom", text[start:index], start, index))
-            continue
-        start = index
-        while index < len(text) and not text[index].isspace() and text[index] not in "{}[],":
-            index += 1
-        if text[start:index].startswith("#base64:"):
-            while index < len(text) and text[index] not in "{}[],":
-                index += 1
-        tokens.append(Token("atom", text[start:index], start, index))
-    return tokens
-
-
-class _Parser:
-    def __init__(self, tokens: list[Token]) -> None:
-        self.tokens = tokens
-        self.index = 0
-
-    def parse_value(self) -> object:
-        if self.index >= len(self.tokens):
-            raise ListStreamParseError("Unexpected end of input")
-        token = self.tokens[self.index]
-        if token.kind in ("{", "["):
-            return self.parse_list("}" if token.kind == "{" else "]")
-        if token.kind == "atom":
-            self.index += 1
-            return token.value
-        raise ListStreamParseError(f"Unexpected token: {token.value}")
-
-    def parse_list(self, close: str) -> list[object]:
-        self.index += 1
-        result: list[object] = []
-        while self.index < len(self.tokens):
-            token = self.tokens[self.index]
-            if token.kind == close:
-                self.index += 1
-                return result
-            if token.kind == ",":
-                self.index += 1
-                continue
-            result.append(self.parse_value())
-        raise ListStreamParseError(f"Missing closing {close}")
+    return [Token(value if value in "{}[]," else "atom", value, start, start + len(value))
+            for value, start in _scan(text)]

@@ -1,16 +1,17 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "onec-ordinary-forms"
-version = "1.0.0"
-description = "Object-model XML tools for 1C ordinary forms"
+version = "1.1.0"
+description = "Разбор, редактирование и сборка обычных форм 1С"
 requires-python = ">=3.10"
 readme = "README.md"
 license = "MIT"
 authors = [
-  { name = "Maxon" }
+  { name = "Maxon" },
+  { name = "Arkeee" }
 ]
 keywords = ["1c", "ordinary-forms", "xml", "epf"]
 classifiers = [
@@ -30,6 +31,7 @@ dev = [
 ]
 
 [project.scripts]
+ordinary-forms = "onec_ordinary_forms.cli:main"
 onec-ordinary-forms = "onec_ordinary_forms.cli:main"
 
 [tool.setuptools.packages.find]

@@ -266,8 +266,7 @@ class CliSmokeTest(unittest.TestCase):
         panel_info = stream[1][2][2][1][2][1]
 
         self.assertEqual(panel_info[0][17], "1")
-        self.assertEqual(panel_info[2], "1")
-        self.assertEqual(panel_info[3], ["0", "1", "1"])
+        self.assertEqual(panel_info[2:8], ["0"] * 6)
         state_table = next(
             item
             for item in panel_info
@@ -1188,8 +1187,7 @@ class CliSmokeTest(unittest.TestCase):
 
         self.assertEqual(panel[2][0], descriptor.info_kind)
         self.assertEqual(body[1], "26")
-        self.assertEqual(body[2], "1")
-        self.assertEqual(body[3], ["0", "2", "1"])
+        self.assertEqual(body[2:8], ["0"] * 6)
         state_table = next(
             item
             for item in body

@@ -1,0 +1,86 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Form version="0.1">
+  <Title>
+    <Item lang="ru">Выгрузка</Item>
+  </Title>
+  <Width>600</Width>
+  <Height>360</Height>
+  <Attributes>
+    <Attribute name="Данные">
+      <Type>
+        <Pattern>
+          <PatternItem code="ValueTable"/>
+        </Pattern>
+      </Type>
+    </Attribute>
+  </Attributes>
+  <Pages>
+    <Page name="Основная">
+      <LabelDecoration name="Заголовок">
+        <Title>
+          <Item lang="ru">Выгрузка</Item>
+        </Title>
+        <Position left="12" top="8" width="576" height="22" anchors="left right top"/>
+        <TextColor>#164D78</TextColor>
+        <HorizontalAlign>0</HorizontalAlign>
+      </LabelDecoration>
+      <Panel name="Панель">
+        <Position left="12" top="38" width="576" height="310" anchors="left top right bottom"/>
+        <Pages>
+          <Page name="Товары">
+            <Table name="Строки">
+              <DataPath>Данные</DataPath>
+              <Position left="6" top="6" width="562" height="278" anchors="left right top bottom"/>
+              <Columns>
+                <Column name="Код">
+                  <Title>
+                    <Item lang="ru">Код</Item>
+                  </Title>
+                  <DataPath>Код</DataPath>
+                  <Width>30</Width>
+                  <Type>
+                    <Pattern>
+                      <PatternItem code="S"/>
+                    </Pattern>
+                  </Type>
+                </Column>
+                <Column name="Товар">
+                  <Title>
+                    <Item lang="ru">Товар</Item>
+                  </Title>
+                  <DataPath>Товар</DataPath>
+                  <Width>30</Width>
+                  <Type>
+                    <Pattern>
+                      <PatternItem code="S"/>
+                    </Pattern>
+                  </Type>
+                </Column>
+                <Column name="Цена">
+                  <Title>
+                    <Item lang="ru">Цена</Item>
+                  </Title>
+                  <DataPath>Цена</DataPath>
+                  <Width>30</Width>
+                  <Type>
+                    <Pattern>
+                      <PatternItem code="S"/>
+                    </Pattern>
+                  </Type>
+                </Column>
+              </Columns>
+            </Table>
+          </Page>
+          <Page name="Подсказки">
+            <LabelDecoration name="Описание">
+              <Title>
+                <Item lang="ru">Данные</Item>
+              </Title>
+              <Position left="6" top="6" width="562" height="20" anchors="left top right"/>
+            </LabelDecoration>
+          </Page>
+        </Pages>
+      </Panel>
+    </Page>
+  </Pages>
+</Form>

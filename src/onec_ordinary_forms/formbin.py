@@ -106,7 +106,11 @@ def _read_document(data: bytes, offset: int) -> bytes:
     chunks: list[bytes] = []
     total_size: int | None = None
     current_offset = offset
+    seen = set()
     while True:
+        if current_offset in seen:
+            raise ValueError("Циклическая цепочка блоков Form.bin")
+        seen.add(current_offset)
         doc_size, current_size, next_offset, payload_offset = _read_block_header(data, current_offset)
         if total_size is None:
             total_size = doc_size
@@ -118,6 +122,8 @@ def _read_document(data: bytes, offset: int) -> bytes:
             break
         current_offset = next_offset
     payload = b"".join(chunks)
+    if len(payload) < total_size:
+        raise ValueError("Обрыв цепочки блоков Form.bin")
     return payload[:total_size]
 
 
@@ -288,6 +294,8 @@ def build_form_bin_container(
     zero flags, UTF-16LE file name, and a UTF-16 terminator.
     """
 
+    if any(data.startswith(b"\xef\xbb\xbf" * 2) for data in (form_payload, module_payload)):
+        raise ValueError("Двойная метка UTF-8 (BOM) в форме или модуле")
     if module_payload and not module_payload.startswith(b"\xef\xbb\xbf"):
         module_payload = b"\xef\xbb\xbf" + module_payload
 

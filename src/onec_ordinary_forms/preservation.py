@@ -10,17 +10,19 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-def _bindings_signature(root: ET.Element) -> dict[str, list[str]]:
-    """Compare complete anchors and dimension profiles, including nested controls."""
-    result: dict[str, list[str]] = {}
+def _binding_key(node: ET.Element) -> tuple:
+    # Не сериализуем заново все привязки ради сравнения отступов.
+    return (node.tag, node.attrib, (node.text or "").strip(), (node.tail or "").strip(),
+            tuple(_binding_key(child) for child in node))
+
+
+def _bindings_signature(root: ET.Element) -> dict[str, list[tuple]]:
+    result: dict[str, list[tuple]] = {}
     for element in root.iter():
         name = element.get("name")
         bindings = element.find("Position/Bindings")
         if name and bindings is not None and len(bindings):
-            # Both trees are produced by the same XML writer. Ignore indentation
-            # while retaining the order of repeated dimension records.
-            signature = ET.canonicalize(ET.tostring(bindings, encoding="unicode"), strip_text=True)
-            result.setdefault(name, []).append(signature)
+            result.setdefault(name, []).append(_binding_key(bindings))
     return result
 
 
@@ -64,7 +66,7 @@ def compare_layout(base_root: ET.Element, rebuilt_root: ET.Element) -> list[str]
 
 def verify_requested(source: ET.Element, result: ET.Element, assets: Path) -> list[str]:
     """Check observable settings after reading the generated stream back."""
-    from .ordinary_stream import control_type_from_xml_tag
+    from .ordinary_stream import asset_path_in, control_type_from_xml_tag
 
     problems = []
     unsupported = {"SkipOnInput", "ContextMenu", "ExtendedTooltip", "CancelButton", "InputHint", "PeriodChooser"}
@@ -77,10 +79,10 @@ def verify_requested(source: ET.Element, result: ET.Element, assets: Path) -> li
     pictures = Counter(pic.get("sha256") for pic in result.iter("Picture"))
     for picture in source.iter("Picture"):
         filename = picture.get("file")
-        if filename and not (assets / filename).is_file():
+        if filename and not asset_path_in(assets, filename).is_file():
             problems.append(f"Не найден файл картинки {filename}")
         elif filename:
-            digest = hashlib.sha256((assets / filename).read_bytes()).hexdigest()
+            digest = hashlib.sha256(asset_path_in(assets, filename).read_bytes()).hexdigest()
             if pictures[digest] == 0:
                 problems.append(f"Не сохранена картинка {filename}")
             else:
