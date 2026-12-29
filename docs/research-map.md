@@ -13,6 +13,5 @@ A control can link each edge to its parent. The parent records reverse dependenc
 
 - [Infostart article](https://infostart.ru/1c/tools/2838728/) on anchors and layout checks.
 - [form-ordinary](https://github.com/dreamadv81/form-ordinary) for comparison of workflows and limitations.
-- [Upstream onec-ordinary-forms](https://github.com/mussolene/onec-ordinary-forms) for the original implementation.
 
 Keep the method, anonymized tests and aggregate results. Exclude customer forms, databases, logs and license data.

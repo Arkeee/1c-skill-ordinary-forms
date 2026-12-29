@@ -8,4 +8,4 @@
 
 [Инструкция для агента](SKILL.md) · [Пример обычной формы](examples/authoring/Form.xml) · [Описание и установка версии 1.0.0](https://github.com/Arkeee/1c-skill-ordinary-forms#readme)
 
-В основе проекта — [разработка Maxon](https://github.com/mussolene/onec-ordinary-forms). Доработки и сопровождение — [Arkeee](https://github.com/Arkeee). [Лицензия MIT](LICENSE).
+[Лицензия MIT](LICENSE)
