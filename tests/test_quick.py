@@ -1,4 +1,4 @@
-"""Пользовательские команды, страницы панели и защитные проверки."""
+"""CLI commands, panel pages and safety checks."""
 
 from pathlib import Path
 import sys
@@ -35,7 +35,7 @@ def test_brief_and_batch(run, form, capsys):
     original = form.read_bytes()
     run("brief", form, "--find", "товар", "--limit", 1)
     report = capsys.readouterr().out
-    assert "Строки.Товар" in report and "ширина 30" in report
+    assert "Строки.Товар" in report and "width 30" in report
     assert "ValueDescriptor" not in report and "Строки.Цена" not in report
     run("edit", form, "-o", "result.bin", "--set", "Строки.Товар.Ширина=75",
         "--set", "Строки.Товар.ТолькоПросмотр=да", "--set", "Строки.Цена.Видимость=нет",
@@ -49,12 +49,26 @@ def test_brief_and_batch(run, form, capsys):
     assert form.read_bytes() == original
     run("brief", "result.bin", "--find", "Строки")
     summary = capsys.readouterr().out
-    assert "ТабличноеПоле" in summary and "только просмотр" in summary and "скрыта" in summary
+    assert "Table Строки" in summary and "read-only" in summary and "hidden" in summary
+
+
+def test_english_edits_with_localized_names(run, form, capsys):
+    run("brief", form, "--find", "ТабличноеПоле")
+    assert "Table Строки" in capsys.readouterr().out
+    run("edit", form, "-o", "result.bin", "--set", "Строки.Код.width=64",
+        "--set", "Строки.Код.READONLY=Yes", "--set", "Строки.Код.Visible=no",
+        "--set", "Заголовок.title=Prices")
+    result = load_xml(Path("result.bin"))
+    column = result.find(".//Column[@name='Код']")
+    assert column.findtext("Width") == "64"
+    assert column.findtext("ReadOnly") == "true"
+    assert column.findtext("Visible") == "false"
+    assert result.findtext(".//LabelDecoration/Title/Item") == "Prices"
 
 
 @pytest.mark.parametrize("bad", [
     "Строки.Нет.Ширина=1", "Строки.Код.Ширина=0", "Строки.Код.ТолькоПросмотр=возможно",
-    "Строки.Код.Тип=Строка", "строки.ТОВАР.Width=23", "нет знака равенства",
+    "Строки.Код.Тип=Строка", "строки.ТОВАР.Width=23", "Строки.Товар.width=90", "нет знака равенства",
 ])
 def test_bad_request_keeps_previous_file(run, form, bad):
     out = Path("out.bin")
@@ -113,14 +127,14 @@ def test_tabs_layout_after_read_and_broken_reverse_link(run):
     assert first.find("Table") is not None and label is not None
     second.remove(label)
     first.append(label)
-    assert any("страница" in err for err in verify_anchors(root, result))
+    assert any("page" in err for err in verify_anchors(root, result))
     group = result.find(".//Panel/SerializationProfile/DependencyGroup")
     group.clear()
-    assert any("привязка" in err for err in verify_anchors(root, result))
+    assert any("anchor" in err for err in verify_anchors(root, result))
 
 
 def test_configurator_page_record():
-    # После четырёх счётчиков геометрии Конфигуратор читает ровно семь чисел.
+    # Designer reads exactly seven numbers after the four geometry counts.
     pos = ET.fromstring('<Position left="6" top="6" width="562" height="20" anchors="left top right"/>')
     geometry = geometry_stream_from_xml("Label", pos, page_index=1, page_order=0, parent_size=("574", "290"))
     assert geometry[12:] == ["0"] * 6 + ["1", "0", "1", "1", "1"]
@@ -132,18 +146,18 @@ def test_resize_intersection_and_duplicate_columns(form):
     root.find(".//LabelDecoration/Position").set("anchors", "left right top bottom")
     root.findall(".//Column")[1].set("name", "код")
     issues, _ = inspect_layout(root, (1200, 720))
-    assert any("повторяется" in issue for issue in issues)
-    assert any("пересечение" in issue and "1200×720" in issue for issue in issues)
+    assert any("duplicate" in issue for issue in issues)
+    assert any("overlap" in issue and "1200×720" in issue for issue in issues)
 
 
 def test_container_corruption_and_resource_limits(form):
-    with pytest.raises(ValueError, match="Циклическая"):
+    with pytest.raises(ValueError, match="Cyclic"):
         parse_form_bin_container(form.read_bytes().replace(b"7fffffff", b"00000010", 1))
-    with pytest.raises(ValueError, match="Обрыв"):
+    with pytest.raises(ValueError, match="Truncated"):
         parse_form_bin_container(form.read_bytes().replace(b"00000018", b"00000300", 1))
     with pytest.raises(ValueError, match="BOM"):
         build_form_bin_container(b"{}", b"\xef\xbb\xbf" * 2)
-    with pytest.raises(ValueError, match="ресурсу"):
+    with pytest.raises(ValueError, match="asset path"):
         asset_path_in(form.parent, "../outside.png")
 
 
@@ -158,4 +172,4 @@ def test_invalid_xml_is_reported_without_traceback(run, capsys):
     with pytest.raises(SystemExit) as exc:
         run("build", "bad.xml", "-o", "out.bin")
     assert exc.value.code == 2 and not Path("out.bin").exists()
-    assert "Ошибка" in capsys.readouterr().err
+    assert "Error" in capsys.readouterr().err

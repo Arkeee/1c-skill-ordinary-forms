@@ -1,4 +1,4 @@
-"""Проверка сохранности привязок и флагов «Кнопка по умолчанию» при пересборке формы."""
+"""Check that rebuilding a form preserves bindings and default buttons."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 def _binding_key(node: ET.Element) -> tuple:
-    # Не сериализуем заново все привязки ради сравнения отступов.
+    # Compare bindings without serializing them or relying on indentation.
     return (node.tag, node.attrib, (node.text or "").strip(), (node.tail or "").strip(),
             tuple(_binding_key(child) for child in node))
 
@@ -55,12 +55,12 @@ def compare_layout(base_root: ET.Element, rebuilt_root: ET.Element) -> list[str]
     rebuilt_bindings = _bindings_signature(rebuilt_root)
     for name, signature in base_bindings.items():
         if name not in rebuilt_bindings:
-            problems.append(f"Привязки элемента '{name}' потеряны полностью")
+            problems.append(f"All bindings lost for '{name}'")
         elif rebuilt_bindings[name] != signature:
-            problems.append(f"Привязки элемента '{name}' изменены")
+            problems.append(f"Bindings changed for '{name}'")
 
     for name in sorted(_default_buttons(base_root) - _default_buttons(rebuilt_root)):
-        problems.append(f"У кнопки '{name}' потерян флаг «Кнопка по умолчанию»")
+        problems.append(f"Default button flag lost for '{name}'")
     return problems
 
 
@@ -75,16 +75,16 @@ def verify_requested(source: ET.Element, result: ET.Element, assets: Path) -> li
             if prop.tag in unsupported or (node.tag, prop.tag) in {
                 ("RadioButton", "Items"), ("GroupBox", "Representation"), ("CheckBox", "ValueType")
             }:
-                problems.append(f"{node.get('name', node.tag)}: запись {prop.tag} не поддерживается")
+                problems.append(f"{node.get('name', node.tag)}: writing {prop.tag} is unsupported")
     pictures = Counter(pic.get("sha256") for pic in result.iter("Picture"))
     for picture in source.iter("Picture"):
         filename = picture.get("file")
         if filename and not asset_path_in(assets, filename).is_file():
-            problems.append(f"Не найден файл картинки {filename}")
+            problems.append(f"Missing picture file {filename}")
         elif filename:
             digest = hashlib.sha256(asset_path_in(assets, filename).read_bytes()).hexdigest()
             if pictures[digest] == 0:
-                problems.append(f"Не сохранена картинка {filename}")
+                problems.append(f"Picture not preserved: {filename}")
             else:
                 pictures[digest] -= 1
 
@@ -97,18 +97,18 @@ def verify_requested(source: ET.Element, result: ET.Element, assets: Path) -> li
         name = key[1]
         found = actual.get(key)
         if found is None:
-            problems.append(f"{name}: элемент {key[0]} отсутствует после сборки")
+            problems.append(f"{name}: {key[0]} missing after build")
             continue
         if key[0] == "Table":
             requested = element.findall("Columns/Column")
             columns = found.findall("Columns/Column")
             if [c.get("name") for c in requested] != [c.get("name") for c in columns]:
-                problems.append(f"{name}: состав или порядок колонок изменился")
+                problems.append(f"{name}: column names or order changed")
                 continue
             for col, saved in zip(requested, columns):
                 path = f"{name}.{col.get('name')}"
                 if col.get("order") is not None and col.get("order") != saved.get("order"):
-                    problems.append(f"{path}: не сохранён order")
+                    problems.append(f"{path}: column order not preserved")
                 for tag, default in (
                     ("DataPath", ""), ("Width", "100"), ("Style", "12590592"),
                     ("EditorControl", "InputField"), ("Visible", "true"), ("ReadOnly", "false"),
@@ -129,7 +129,7 @@ def verify_requested(source: ET.Element, result: ET.Element, assets: Path) -> li
                         except InvalidOperation:
                             pass
                     if value != restored:
-                        problems.append(f"{path}: не сохранено свойство {tag}")
+                        problems.append(f"{path}: property {tag} not preserved")
                 _check_events(col, saved, path, problems)
         _check_events(element, found, name, problems)
     _check_events(source, result, "Form", problems)
@@ -141,4 +141,4 @@ def _check_events(source: ET.Element, result: ET.Element, name: str, problems: l
     for event in source.findall("Events/Event"):
         handler = (event.text or "").strip()
         if handler and handler not in handlers:
-            problems.append(f"{name}: не сохранён обработчик {event.get('name')}")
+            problems.append(f"{name}: handler for {event.get('name')} not preserved")

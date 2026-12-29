@@ -1,18 +1,18 @@
-# Как исследовать неизвестное свойство
+# Investigate an unknown property
 
-1. Подготовьте два экземпляра небольшой формы. Измените ровно одно свойство в Конфигураторе.
-2. Сравните объектные XML, затем при необходимости внутренние потоки через [unpack-bin](containers.md).
-3. Повторите изменение в обратную сторону. Посмотрите, какие записи изменились у родителя и соседних элементов.
-4. Добавьте минимальный обезличенный пример, проверку чтения и обратной записи. Сверьте результат после загрузки и выгрузки на платформе.
+1. Start with two copies of a small synthetic form. Change a single property in Designer.
+2. Compare the XML models from `dump`. If needed, inspect the [raw streams](containers.md) in separate directories.
+3. Reverse the change. Check which records changed in the parent and sibling controls.
+4. Add a minimal anonymized fixture and test both reading and writing. [Verify](validation.md) the result after importing and exporting it on the target platform.
 
-## Что важно для привязок
+## Anchor checks
 
-У элемента задаются ссылки от координат на родителя. У родителя есть обратные зависимости по направлениям. Пустая группа имеет собственный счётчик. Если её пропустить, последующие направления сместятся. Для панели со страницами дополнительно проверяйте номер вкладки после обратной выгрузки.
+A control can link each edge to its parent. The parent records reverse dependencies grouped by direction. Even empty groups have a count. Dropping one shifts the remaining groups. Check both directions, the offsets and each child's page after a round trip through Designer.
 
-## Материалы для сравнения
+## Public references
 
-- [Статья на Инфостарте об обычных формах](https://infostart.ru/1c/tools/2838728/) — работа с привязками и проверка размещения.
-- [Проект form-ordinary](https://github.com/dreamadv81/form-ordinary) — подход к описанию сценариев и ограничений.
-- [Исходный проект onec-ordinary-forms](https://github.com/mussolene/onec-ordinary-forms) — основа разработки.
+- [Infostart article](https://infostart.ru/1c/tools/2838728/) on anchors and layout checks.
+- [form-ordinary](https://github.com/dreamadv81/form-ordinary) for comparison of workflows and limitations.
+- [Upstream onec-ordinary-forms](https://github.com/mussolene/onec-ordinary-forms) for the original implementation.
 
-В репозитории достаточно схемы эксперимента, обезличенных тестов и результатов. Исходные клиентские формы, базы, журналы и данные лицензирования в него не включайте.
+Keep the method, anonymized tests and aggregate results. Exclude customer forms, databases, logs and license data.

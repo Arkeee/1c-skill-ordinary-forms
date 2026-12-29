@@ -1,20 +1,24 @@
-# Устройство пакета
+# How the package works
 
-Основной путь чтения проходит через `cli.read_source`. Он разбирает контейнер один раз и возвращает исходные байты, модуль, дерево внутреннего потока и объектный XML. Эти данные используются для поиска, правки и проверки результата.
+`cli.read_source` reads a [container](containers.md) once. Its `SourceForm` keeps the original bytes, module, parsed records, trailing text and XML model. Search, patching and verification reuse this representation.
 
-| Модуль | Задача |
+| Module | Responsibility |
 |---|---|
-| `formbin.py` | Чтение и запись блоков [контейнера](containers.md) |
-| `liststream.py` | Разбор скобок, строк, чисел и встроенных данных за один проход |
-| `bracket.py`, `ordinary_model.py` | Индекс элементов, реквизитов и их связей |
-| `ordinary_stream.py` | Перевод свойств XML в записи формы, таблиц и привязок |
-| `cli.py` | Выгрузка модели, применение правок к исходному дереву, сборка и проверка |
-| `quick.py` | Короткие команды, поиск и пакетная правка свойств |
-| `layout.py` | Проверка геометрии, родительских связей и страниц |
-| `preservation.py` | Сверка свойств до записи результата |
+| `formbin.py` | Read and write container blocks and named streams. |
+| `liststream.py` | Parse nested lists, quoted strings, numbers and embedded data. |
+| `bracket.py`, `ordinary_model.py` | Index controls, form attributes and links. |
+| `ordinary_stream.py` | Encode properties, tables and layout bindings. |
+| `cli.py` | Export XML, patch the original tree and assemble a binary. |
+| `quick.py` | Search and apply a batch of property edits. |
+| `layout.py` | Interpret positions, pages, parent anchors and chains between controls. |
+| `preview.py` | Render the layout as a standalone HTML file. |
+| `audit.py` | Test every exported form on temporary copies and report aggregate counts. |
+| `preservation.py` | Compare selected properties, existing bindings and default buttons. |
 
-## Сборка
+## How writes work
 
-Если модель и модуль не менялись, сборка с `--base` может вернуть исходный контейнер. Для поддерживаемых изменений правится дерево оригинала. Когда точечное изменение через XML невозможно, общий сборщик может восстановить форму по модели. Для сложных профилей проверяйте результат особенно внимательно. Команда `edit` при невозможности точечной правки останавливается.
+- `edit` requires a targeted patch. It rereads the candidate, checks the module, requested values and remaining XML, then replaces the output.
+- `build --base` can reuse the original bytes when nothing changed. For supported edits it patches the original records. If patching is unavailable, the builder may regenerate records from XML. This can lose details in [compact profiles](compact-profiles.md). Extra streams or trailing records can prevent a rewrite.
+- `build` without a base constructs records from the model. Use it for new forms.
 
-Команда `build` сначала записывает кандидата во временный каталог рядом с целевым файлом. После повторного чтения и проверок заменяет результат. Публичный Python-интерфейс и отличия его настроек описаны в [руководстве по разработке](development.md).
+The short `build` command writes a temporary candidate next to the destination and checks it before replacing the output. See [validation](validation.md) for what those checks cover and [development](development.md) for the Python API.

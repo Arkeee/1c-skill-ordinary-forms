@@ -1,0 +1,6 @@
+# Legacy developer utilities do not ship with the agent skill.
+tools/** export-ignore linguist-detectable=false
+Makefile export-ignore linguist-detectable=false
+examples/fixtures/** export-ignore
+# The module is sample data consumed by the ordinary form builder.
+examples/**/*.bsl linguist-detectable=false

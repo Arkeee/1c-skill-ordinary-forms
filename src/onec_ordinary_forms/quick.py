@@ -1,4 +1,4 @@
-"""Короткие команды для повседневных задач с обычными формами."""
+"""Common operations on 1C ordinary forms."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from .ordinary_stream import control_type_from_xml_tag, get_multilang_text
 
 
 def controls(root):
-    """Отсекаем вложенные команды и описания редакторов колонок."""
+    """Exclude nested commands and column editor descriptors."""
     for child in root:
         if child.tag in ("Pages", "Page"):
             yield from controls(child)
@@ -27,7 +27,7 @@ def load_xml(path: Path) -> ET.Element:
     if path.suffix.lower() == ".xml":
         root = ET.parse(path).getroot()
         if root.tag != "Form":
-            raise ValueError("Ожидается XML обычной формы")
+            raise ValueError("Expected ordinary form XML")
         return root
     from .cli import read_source
     with tempfile.TemporaryDirectory() as work:
@@ -46,8 +46,8 @@ def brief(args):
     columns = sum(len(n.findall("Columns/Column")) for n in tables)
     title = short(get_multilang_text(root, "Title"))
     print(f"{title} · {root.findtext('Width', '?')}×{root.findtext('Height', '?')} · "
-          f"элементов {len(nodes)}, таблиц {len(tables)}, колонок {columns}, "
-          f"реквизитов {len(root.findall('Attributes/Attribute'))}, событий {len(root.findall('.//Events/Event'))}")
+          f"controls {len(nodes)}, tables {len(tables)}, columns {columns}, "
+          f"attributes {len(root.findall('Attributes/Attribute'))}, events {len(root.findall('.//Events/Event'))}")
     find = args.find.casefold()
     rows = []
     for node in sorted(nodes, key=lambda n: n.tag != "Table"):
@@ -57,7 +57,7 @@ def brief(args):
         handlers = ", ".join(e.text or "" for e in node.findall("Events/Event"))
         cols = node.findall("Columns/Column")
         descriptor = control_descriptor(control_type_from_xml_tag(node.tag))
-        summary = f"{descriptor.platform_name if descriptor else node.tag} {name}"
+        summary = f"{node.tag} {name}"
         if cols:
             summary += f" [{len(cols)}]"
         if title and title != name and not cols:
@@ -66,7 +66,7 @@ def brief(args):
             summary += " → " + data
         if handlers:
             summary += " · " + short(handlers)
-        if not find or find in summary.casefold() or find in node.tag.casefold():
+        if not find or find in summary.casefold() or (descriptor and find in descriptor.platform_name.casefold()):
             rows.append(summary)
         if find:
             for col in cols:
@@ -77,31 +77,33 @@ def brief(args):
                     parts.append(short(title, 40))
                 if path and path != col.get("name"):
                     parts.append(path)
-                parts.append(f"ширина {col.findtext('Width', '?')}")
+                parts.append(f"width {col.findtext('Width', '?')}")
                 if col.findtext("Visible") in ("false", "0"):
-                    parts.append("скрыта")
+                    parts.append("hidden")
                 if col.findtext("ReadOnly") in ("true", "1"):
-                    parts.append("только просмотр")
+                    parts.append("read-only")
                 line = " · ".join(parts)
                 if find in line.casefold():
                     rows.append(line)
     for line in rows[:args.limit]:
         print(short(line, 160))
     if len(rows) > args.limit:
-        print(f"Ещё {len(rows) - args.limit}. Уточните --find или увеличьте --limit.")
+        print(f"{len(rows) - args.limit} more. Refine --find or increase --limit.")
     if not rows:
-        print("Совпадений нет.")
+        print("No matches.")
 
 
-PROPERTIES = {"ширина": "Width", "заголовок": "Title", "видимость": "Visible",
-              "толькопросмотр": "ReadOnly"}
+PROPERTIES = {
+    "width": "Width", "title": "Title", "visible": "Visible", "readonly": "ReadOnly",
+    "ширина": "Width", "заголовок": "Title", "видимость": "Visible", "толькопросмотр": "ReadOnly",
+}
 
 
 def target(root, names):
     def one(items, name):
         matches = [it for it in items if it.get("name", "").casefold() == name.casefold()]
         if len(matches) != 1:
-            raise ValueError(f"{name} — найдено объектов {len(matches)}, нужен ровно один")
+            raise ValueError(f"{name} — expected one match, found {len(matches)}")
         return matches[0]
     node = one(controls(root), names[0])
     if len(names) == 2:
@@ -115,17 +117,17 @@ def apply(root, operations):
         path, sep, value = operation.partition("=")
         parts = path.split(".")
         if not sep or len(parts) not in (2, 3) or not value.strip():
-            raise ValueError("Ожидается Элемент.Свойство=значение или Таблица.Колонка.Свойство=значение")
+            raise ValueError("Expected Control.Property=value or Table.Column.Property=value")
         prop = parts.pop()
         tag = PROPERTIES.get(prop.casefold(), prop)
         element = target(root, parts)
         allowed = {"Button", "LabelDecoration", "GroupBox", "CheckBox"}
         if (tag not in PROPERTIES.values() or
                 element.tag != "Column" and (element.tag not in allowed or tag not in {"Title", "Visible"})):
-            raise ValueError(f"{path} — быстрая правка этого свойства не поддерживается")
+            raise ValueError(f"{path} — unsupported property for edit")
         key = (tuple(name.casefold() for name in parts), tag)
         if key in edits:
-            raise ValueError(f"Свойство задано дважды — {path}")
+            raise ValueError(f"Duplicate property — {path}")
         field = element.find(tag)
         if field is None:
             field = ET.SubElement(element, tag)
@@ -136,19 +138,19 @@ def apply(root, operations):
             item.text = value
         elif tag == "Width":
             if not value.isdecimal() or int(value) <= 0:
-                raise ValueError("Ширина должна быть целым положительным числом")
+                raise ValueError("Width must be a positive integer")
             field.text = str(int(value))
         else:
             flag = value.casefold()
-            if flag not in {"да", "нет", "true", "false", "0", "1"}:
-                raise ValueError("Для флага укажите да или нет")
-            field.text = "true" if flag in {"да", "true", "1"} else "false"
+            if flag not in {"да", "нет", "yes", "no", "true", "false", "0", "1"}:
+                raise ValueError("Use true or false for a flag")
+            field.text = "true" if flag in {"да", "yes", "true", "1"} else "false"
         edits[key] = path
     return edits
 
 
 def verify_edits(expected, actual, edits):
-    """Сверяем правки и весь остальной XML, включая порядок колонок и события."""
+    """Check the edits and the rest of the XML, including column order and events."""
     from .cli import same_xml_section
     for (names, tag), path in edits.items():
         before, after = target(expected, names), target(actual, names)
@@ -159,12 +161,12 @@ def verify_edits(expected, actual, edits):
         else:
             ok = before.findtext(tag) == after.findtext(tag, "true" if tag == "Visible" else "false")
         if not ok:
-            raise ValueError(f"Не удалось сохранить {path}")
+            raise ValueError(f"Failed to persist {path}")
         for node in (before, after):
             if node.find(tag) is not None:
                 node.remove(node.find(tag))
     if not same_xml_section(expected, actual):
-        raise ValueError("При правке изменились другие свойства формы. Результат не записан.")
+        raise ValueError("Other form properties changed. Output file unchanged.")
 
 
 def edit(args):
@@ -172,7 +174,7 @@ def edit(args):
     from .formbin import build_form_bin_container
     output = args.out
     if output.resolve() == args.source.resolve():
-        raise ValueError("Укажите отдельный выходной файл")
+        raise ValueError("Use a separate output file")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as work:
         temp = Path(work)
@@ -182,28 +184,28 @@ def edit(args):
         changes = apply(root, args.operations)
         form = patched_form_stream_from_base(root, base, assets)
         if form is None:
-            raise ValueError("Не удалось выполнить точечную правку")
+            raise ValueError("Could not patch the form")
         candidate = temp / "result.bin"
         candidate.write_bytes(build_form_bin_container(form, base.module, file_times=container_file_times_from_xml(root)))
         checked = read_source(candidate.read_bytes(), temp / "check")
         if checked.module != base.module:
-            raise ValueError("Модуль изменился при правке")
+            raise ValueError("Module changed during edit")
         verify_edits(root, checked.xml, changes)
         candidate.replace(output)
-    print(f"Записано {output}. Проверено свойств — {len(changes)}.")
+    print(f"Saved {output}. Verified properties: {len(changes)}.")
 
 
 def new(args):
     from .cli import build_bin, write_pretty_xml
     folder = args.folder
     if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
-        raise ValueError("Для новой формы нужен пустой каталог")
+        raise ValueError("Use an empty directory for a new form")
     if not args.title.strip():
-        raise ValueError("Введите заголовок формы")
+        raise ValueError("Provide a form title")
     names = [name.strip() for name in args.columns.split(",")]
     if (any(not n.isidentifier() for n in names)
             or len(set(n.casefold() for n in names)) != len(names)):
-        raise ValueError("Нужны уникальные имена колонок без пробелов и знаков препинания")
+        raise ValueError("Column names must be unique identifiers")
     root = ET.fromstring("""<Form version="0.1">
       <Title><Item lang="ru"/></Title><Width>600</Width><Height>360</Height>
       <Attributes><Attribute name="Данные"><Type><Pattern><PatternItem code="ValueTable"/>
@@ -233,50 +235,56 @@ def new(args):
         folder.mkdir(exist_ok=True)
         for file in tmp.iterdir():
             file.rename(folder / file.name)
-    print(f"Созданы {folder / 'Form.xml'} и Form.bin. Таблица Строки, колонок — {len(names)}.")
+    print(f"Created {folder / 'Form.xml'} and Form.bin. Table columns: {len(names)}.")
 
 
 def positive(value):
     count = int(value)
     if count <= 0:
-        raise argparse.ArgumentTypeError("Нужно положительное число")
+        raise argparse.ArgumentTypeError("Expected a positive number")
     return count
 
 
 def register(commands, build_bin, dump_bin):
+    from .audit import register_audit
     from .layout import lint
+    from .preview import register_preview
 
-    parser = commands.add_parser("brief", help="Краткая сводка по файлу BIN или XML")
+    parser = commands.add_parser("brief", help="Summarize a BIN or XML file")
     parser.add_argument("source", type=Path)
-    parser.add_argument("--find", default="", help="Часть имени, заголовка или пути данных")
-    parser.add_argument("--limit", type=positive, default=12, help="Сколько строк показать")
+    parser.add_argument("--find", default="", help="Filter by name, type, title or data path")
+    parser.add_argument("--limit", type=positive, default=12, help="Maximum rows to display")
     parser.set_defaults(func=brief)
 
-    parser = commands.add_parser("edit", help="Применить список правок к копии Form.bin")
+    parser = commands.add_parser("edit", help="Apply edits to a copy of Form.bin")
     parser.add_argument("source", type=Path)
-    parser.add_argument("--set", dest="operations", action="append", required=True, metavar="ПУТЬ=ЗНАЧЕНИЕ")
+    parser.add_argument("--set", dest="operations", action="append", required=True, metavar="PATH=VALUE",
+                        help="Set Control.Property or Table.Column.Property. Repeat to batch edits.")
     parser.add_argument("-o", "--out", required=True, type=Path)
     parser.set_defaults(func=edit)
 
-    parser = commands.add_parser("new", help="Создать XML и Form.bin с таблицей")
+    parser = commands.add_parser("new", help="Create XML and Form.bin with a table")
     parser.add_argument("folder", type=Path)
     parser.add_argument("--title", default="Список")
     parser.add_argument("--columns", default="Код,Наименование")
     parser.set_defaults(func=new)
 
-    parser = commands.add_parser("lint", help="Проверить размещение элементов и привязки")
+    parser = commands.add_parser("lint", help="Check control layout and anchors")
     parser.add_argument("source", type=Path)
-    parser.add_argument("--size", help="Дополнительный размер окна, например 1200x720")
+    parser.add_argument("--size", help="Additional window size, e.g. 1200x720")
     parser.add_argument("--limit", type=positive, default=12)
     parser.set_defaults(func=lint)
 
-    parser = commands.add_parser("dump", help="Разобрать Form.bin в XML и ресурсы")
+    parser = commands.add_parser("dump", help="Extract XML and assets from Form.bin")
     parser.add_argument("bin", type=Path)
-    parser.add_argument("-o", "--out", required=True, type=Path, help="Путь к XML")
+    parser.add_argument("-o", "--out", required=True, type=Path, help="Output XML file")
     parser.set_defaults(func=dump_bin, metadata_json=None)
 
-    parser = commands.add_parser("build", help="Собрать Form.bin с повторным разбором")
+    parser = commands.add_parser("build", help="Build Form.bin and verify by reading it back")
     parser.add_argument("xml", type=Path)
     parser.add_argument("-o", "--out", dest="out_bin", required=True, type=Path)
-    parser.add_argument("--base", type=Path, help="Оригинал для точечной правки")
+    parser.add_argument("--base", type=Path, help="Original Form.bin to patch")
     parser.set_defaults(func=build_bin, asset_root=None, verify=True, allow_layout_loss=False)
+
+    register_preview(commands)
+    register_audit(commands)

@@ -47,7 +47,7 @@ def parse_ordinary_form_model(root: object) -> OrdinaryFormModel:
     if not isinstance(root, list):
         return OrdinaryFormModel([])
     controls: list[OrdinaryControl] = []
-    # Содержимое найденного элемента уже обходит _parse_control.
+    # _parse_control already walks the children of each matched control.
     pending = [root]
     while pending:
         node = pending.pop()

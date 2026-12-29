@@ -3399,8 +3399,8 @@ class CliSmokeTest(unittest.TestCase):
             build_form_bin(rebuilt_source, rebuilt_bin)
 
             problems = find_preservation_regressions(base_bin, rebuilt_bin)
-            self.assertTrue(any("привязки" in problem.lower() for problem in problems), problems)
-            self.assertTrue(any("Кнопка по умолчанию" in problem for problem in problems), problems)
+            self.assertTrue(any("bindings" in problem.lower() for problem in problems), problems)
+            self.assertTrue(any("Default button" in problem for problem in problems), problems)
             self.assertEqual(find_preservation_regressions(base_bin, base_bin), [])
 
             original = base_bin.read_bytes()

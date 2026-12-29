@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Разбор и сборка обычных форм 1С через объектный XML."""
+"""Read and build 1C ordinary forms using an XML model."""
 
 from __future__ import annotations
 
@@ -1053,7 +1053,7 @@ def add_activex_properties(parent: ET.Element, item: dict, item_data: object) ->
         blob = ET.SubElement(state, "StateBlob")
         blob.set("slot", str(index))
         blob.set("encoding", "base64")
-        blob.text = payload
+        blob.text = "".join(payload.split())
         added += 1
     if not added:
         parent.remove(state)
@@ -1543,7 +1543,7 @@ def safe_int_token(value: object) -> int:
 
 
 def six_dependency_groups(info: list) -> tuple[list, int] | None:
-    """Пропускаем и пустые группы. Первая из них не означает конец списка."""
+    """Skip empty groups. The first empty group does not end the list."""
     cursor = 2
     groups = []
     for _ in range(6):
@@ -2641,7 +2641,7 @@ def add_font_node_from_record(parent: ET.Element, font: list[object]) -> None:
         clean_value = clean_token(value)
         if isinstance(value, str) and value.startswith('"'):
             extra.set("atom", value)
-        if index == 1:
+        if index == 1 and re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", clean_value):
             node.set("size", clean_value)
             node.set("height", clean_value)
         extra.text = clean_value
@@ -2774,15 +2774,15 @@ class SourceForm:
 
     def ensure_editable(self) -> None:
         if self.extra_streams:
-            raise ValueError("В контейнере есть дополнительные потоки. Правка может привести к их потере.")
+            raise ValueError("Editing this container could discard extra streams")
 
 
 def read_source(binary: bytes, asset_root: Path, metadata_path: Path | None = None) -> SourceForm:
-    """Один раз разбираем контейнер и используем одно дерево для индекса и XML."""
+    """Parse the container once and share the tree between the index and XML."""
     streams = parse_form_bin_container(binary).files
     files = {f.name: f for f in streams}
     if "form" not in files or "module" not in files:
-        raise ValueError("В контейнере отсутствует form или module")
+        raise ValueError("Missing form or module stream in the container")
     form = files["form"].payload
     module = files["module"].payload
     parsed = parse_list_stream_document(form.decode("utf-8-sig"), allow_trailing=True)
@@ -3393,7 +3393,7 @@ def validate_xml_file(xml_path: Path, xsd_path: Path | None = None) -> None:
 
 def validate_xml(args: argparse.Namespace) -> None:
     validate_xml_file(Path(args.xml), Path(args.schema) if args.schema else None)
-    print("XML соответствует схеме")
+    print("XML matches the schema")
 
 
 def list_schemas(args: argparse.Namespace) -> None:
@@ -3446,11 +3446,85 @@ def form_controls_signature(root: ET.Element) -> list[tuple[str, str]]:
 def same_xml_section(left: ET.Element | None, right: ET.Element | None) -> bool:
     if left is None or right is None:
         return left is right
-    # Форматирование родительского узла не влияет на данные листовых узлов.
+    # Parent indentation does not affect leaf values.
     return (left.tag == right.tag and left.attrib == right.attrib and len(left) == len(right)
             and (len(left) > 0 or normalize_xml_text_for_hash(left.text or "") ==
                  normalize_xml_text_for_hash(right.text or ""))
             and all(same_xml_section(a, b) for a, b in zip(left, right)))
+
+
+def patch_column_values(root: ET.Element, base: SourceForm) -> bool:
+    """For scalar edits keep every structural record, even on multi-page forms.
+
+    Match the same XML position in both trees and the same table ID and
+    column ordinal in the stream. Names alone are not unique on old forms.
+    """
+    from .ordinary_model import parse_ordinary_form_model
+
+    changes = []
+    slots = {"Width": 4, "Visible": 25, "ReadOnly": 26, "Title": 1}
+
+    def compare(new, old, table_id=None):
+        if new.tag != old.tag or new.attrib != old.attrib:
+            return False
+        if new.tag == "Table":
+            table_id = new.get("id")
+        if new.tag == "Columns" and table_id:
+            if len(new) != len(old):
+                return False
+            for i, (col, ref) in enumerate(zip(new, old)):
+                if col.tag != "Column" or ref.tag != "Column" or col.attrib != ref.attrib:
+                    return False
+                other = [n for n in col if n.tag not in slots]
+                expected = [n for n in ref if n.tag not in slots]
+                if len(other) != len(expected) or not all(same_xml_section(a, b) for a, b in zip(other, expected)):
+                    return False
+                for tag, slot in slots.items():
+                    field = col.find(tag)
+                    if same_xml_section(field, ref.find(tag)):
+                        continue
+                    if field is None or len(col.findall(tag)) != 1:
+                        return False
+                    if tag == "Title":
+                        if len(field) != 1 or field[0].get("lang") != "ru":
+                            return False
+                        value = localized_text_record(get_multilang_text(col, tag))
+                    elif tag == "Width":
+                        value = field.text or ""
+                        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", value):
+                            return False
+                    else:
+                        value = bool_record_from_xml(col, tag, default=tag == "Visible")
+                    changes.append((table_id, i, slot, value))
+            return True
+        if not len(new):
+            return same_xml_section(new, old)
+        return len(new) == len(old) and all(compare(a, b, table_id) for a, b in zip(new, old))
+
+    if not compare(root, base.xml) or not changes:
+        return False
+    tables = {}
+    for control in parse_ordinary_form_model(base.document).flatten():
+        if control.type != "Table":
+            continue
+        if control.object_id in tables:
+            raise ValueError(f"Ambiguous table ID {control.object_id}")
+        view = table_view_from_item_data({"raw": control.raw})
+        if view and len(view) > 23 and isinstance(view[23], list):
+            tables[control.object_id] = [item[4] for raw in view[23][1:]
+                                         if (item := unwrap_table_column(raw)) is not None]
+    for table_id, i, slot, value in changes:
+        if i >= len(tables.get(table_id, [])):
+            raise ValueError(f"Cannot locate column {i + 1} of table {table_id}")
+        tables[table_id][i][slot] = value
+    return True
+
+
+def serialize_source(base: SourceForm) -> bytes:
+    from .liststream import dumps_list_out_stream
+
+    suffix = "\r\n" + base.trailing if base.trailing else ""
+    return ("\ufeff" + dumps_list_out_stream(base.document) + suffix).encode("utf-8")
 
 
 def patched_form_stream_from_base(
@@ -3458,8 +3532,10 @@ def patched_form_stream_from_base(
     base: SourceForm,
     asset_root: Path | None,
 ) -> bytes | None:
-    """Правка разобранной копии. Исходные байты и XML остаются для проверки."""
+    """Patch the parsed copy and retain the original bytes and XML for verification."""
     base.ensure_editable()
+    if patch_column_values(root, base):
+        return serialize_source(base)
     reference_root = base.xml
     if not same_xml_section(root.find("SerializationProfile"), reference_root.find("SerializationProfile")):
         return None
@@ -3627,10 +3703,7 @@ def patched_form_stream_from_base(
         )
         document[2] = [marker, slot_count, [str(len(new_records)), *new_records], link_table]
 
-    from onec_ordinary_forms.liststream import dumps_list_out_stream
-
-    suffix = "\r\n" + base.trailing if base.trailing else ""
-    return ("\ufeff" + dumps_list_out_stream(document) + suffix).encode("utf-8")
+    return serialize_source(base)
 
 
 def control_child_elements(element: ET.Element) -> list[ET.Element]:
@@ -4260,13 +4333,13 @@ def patch_table_column(
             and not (type_changed or editor_changed or descriptor_changed or list_changed)):
         decoded = decode_column_input(descriptor)
         if decoded is None:
-            raise ValueError(f"Неизвестный формат редактора колонки: {element.get('name')}")
+            raise ValueError(f"Unknown column editor format: {element.get('name')}")
         stream, trailer = decoded
         for tag in changed_flags:
             stream[2][0][COLUMN_INPUT_FLAGS[tag]] = bool_record_from_xml(element, tag, default=tag == "ClearButton")
         if events_changed:
             if len(stream[4]) != len(reference.findall("Events/Event")) + 1:
-                raise ValueError(f"Не все события редактора доступны для изменения: {element.get('name')}")
+                raise ValueError(f"Some editor events cannot be changed: {element.get('name')}")
             stream[4] = action_records(events_from_xml(element, "TableColumn"))
         body[39][0][0] = compress_table_column_value_payload(stream, trailer)
         options_changed = False
@@ -4453,7 +4526,7 @@ def build_bin(args: argparse.Namespace) -> None:
     base = None
     if base_bin is not None:
         if root.find(".//Position[@anchors]") is not None:
-            raise ValueError("Для --base сохраните явные Bindings. Сокращение anchors доступно для новых форм.")
+            raise ValueError("Keep explicit Bindings with --base. The anchors shorthand only works for new forms.")
         # Treat replaced sidecars as edits even if the filename stayed the same.
         for picture in root.iter("Picture"):
             filename = picture.get("file")
@@ -4468,12 +4541,12 @@ def build_bin(args: argparse.Namespace) -> None:
             form_data = patched_form_stream_from_base(root, base, asset_root)
     if form_data is None:
         if base and base.trailing:
-            raise ValueError("Полная пересборка может потерять дополнительные записи формы")
+            raise ValueError("A full rebuild could discard extra form records")
         form_data = form_stream_from_object_xml(root, asset_root, auto_assign_ids=True)
     module_path = asset_root / "Module.bsl"
     module_data = base.module if base and not module_path.exists() else module_data_from_xml(root, asset_root)
     if base and form_data == base.form and module_data == base.module and root.attrib == base.xml.attrib:
-        # В том числе сохраняем нестандартную разбивку на блоки и заполнение оглавления.
+        # Preserve nonstandard block boundaries and table of contents padding.
         bin_data = base.binary
     else:
         if base:
@@ -4500,13 +4573,13 @@ def build_bin(args: argparse.Namespace) -> None:
             from .layout import verify_anchors
             problems.extend(verify_anchors(root, checked.xml))
         if verify and module_data.removeprefix(b"\xef\xbb\xbf") != checked.module.removeprefix(b"\xef\xbb\xbf"):
-            problems.append("Содержимое Module.bsl изменилось при сборке")
+            problems.append("Module.bsl changed during the build")
         if protect and base:
             problems.extend(compare_layout(base.xml, checked.xml))
         if problems:
             for problem in problems:
-                print(f"Ошибка проверки: {problem}", file=sys.stderr)
-            print("Сборка остановлена. Выходной файл не изменён.", file=sys.stderr)
+                print(f"Verification failed: {problem}", file=sys.stderr)
+            print("Build stopped. Output file unchanged.", file=sys.stderr)
             raise SystemExit(1)
         candidate.replace(out_bin)
 
@@ -4536,29 +4609,11 @@ def dump_bin(args: argparse.Namespace) -> None:
                          Path(args.metadata_json) if args.metadata_json else None)
     out.parent.mkdir(parents=True, exist_ok=True)
     if not source.module and (assets / "Module.bsl").exists():
-        raise ValueError("В исходнике нет модуля, а в каталоге уже есть Module.bsl. Задайте новый путь XML.")
+        raise ValueError("The source has no module, but Module.bsl already exists. Use a new XML path.")
     if source.module:
         assets.mkdir(parents=True, exist_ok=True)
         asset_path_in(assets, "Module.bsl").write_bytes(source.module)
     write_pretty_xml(source.xml, out)
-
-
-class CommandParser(argparse.ArgumentParser):
-    def __init__(self, **kwargs):
-        super().__init__(add_help=False, **kwargs)
-        self._positionals.title = "Аргументы"
-        self._optionals.title = "Параметры"
-        self.add_argument("-h", "--help", action="help", help="Показать справку")
-
-    def format_help(self):
-        return super().format_help().replace("usage: ", "Вызов ", 1)
-
-    def format_usage(self):
-        return super().format_usage().replace("usage: ", "Вызов ", 1)
-
-    def error(self, message):
-        self.print_usage(sys.stderr)
-        self.exit(2, f"Ошибка параметров — {message}\n")
 
 
 def main() -> None:
@@ -4566,69 +4621,69 @@ def main() -> None:
     from .quick import register
     from lxml import etree
 
-    parser = CommandParser(prog="ordinary-forms", description="Обычные формы 1С")
-    parser.add_argument("--version", action="version", version=__version__, help="Показать версию")
-    subparsers = parser.add_subparsers(dest="command", required=True, title="Команды", metavar="команда")
+    parser = argparse.ArgumentParser(prog="ordinary-forms", description="1C ordinary forms")
+    parser.add_argument("--version", action="version", version=__version__, help="Show the version")
+    subparsers = parser.add_subparsers(dest="command", required=True, title="Commands", metavar="command")
     register(subparsers, build_bin, dump_bin)
 
-    build_bin_parser = subparsers.add_parser("build-bin", help="Сборка с дополнительными параметрами")
-    build_bin_parser.add_argument("--xml", required=True, help="Путь к исходному XML")
-    build_bin_parser.add_argument("--out-bin", required=True, help="Выходной файл формы")
-    build_bin_parser.add_argument("--asset-root", help="Папка модуля и ресурсов")
+    build_bin_parser = subparsers.add_parser("build-bin", help="Build with advanced options")
+    build_bin_parser.add_argument("--xml", required=True, help="Source XML file")
+    build_bin_parser.add_argument("--out-bin", required=True, help="Output form file")
+    build_bin_parser.add_argument("--asset-root", help="Module and assets directory")
 
     build_bin_parser.add_argument(
         "--base",
-        help="Исходный Form.bin для точечной правки",
+        help="Original Form.bin to patch",
     )
     build_bin_parser.add_argument(
         "--allow-layout-loss",
         action="store_true",
-        help="Разрешить изменение привязок и кнопки по умолчанию",
+        help="Allow changes to bindings and the default button",
     )
-    build_bin_parser.add_argument("--verify", action="store_true", help="Повторно разобрать и проверить результат до записи")
+    build_bin_parser.add_argument("--verify", action="store_true", help="Parse and verify the result before writing")
     build_bin_parser.set_defaults(func=build_bin)
 
-    validate_parser = subparsers.add_parser("validate", help="Сверить XML со схемой")
-    validate_parser.add_argument("--xml", required=True, help="Проверяемый XML")
-    validate_parser.add_argument("--schema", help="Путь к другой схеме XSD")
+    validate_parser = subparsers.add_parser("validate", help="Validate XML against the schema")
+    validate_parser.add_argument("--xml", required=True, help="XML file to validate")
+    validate_parser.add_argument("--schema", help="Alternative XSD file")
     validate_parser.set_defaults(func=validate_xml)
 
-    schemas_parser = subparsers.add_parser("schemas", help="Показать пути к схемам")
+    schemas_parser = subparsers.add_parser("schemas", help="List schema paths")
     schemas_parser.set_defaults(func=list_schemas)
 
-    format_parser = subparsers.add_parser("format-xml", help="Форматировать XML на месте")
-    format_parser.add_argument("--xml", required=True, help="Путь к XML или XSD")
+    format_parser = subparsers.add_parser("format-xml", help="Format XML in place")
+    format_parser.add_argument("--xml", required=True, help="XML or XSD file")
     format_parser.set_defaults(func=format_xml)
 
-    scan_parser = subparsers.add_parser("scan-corpus", help="Составить отчёт по каталогу")
-    scan_parser.add_argument("--root", required=True, help="Папка с обработками и отчётами")
-    scan_parser.add_argument("--name-regex", help="Регулярное выражение для путей")
-    scan_parser.add_argument("--limit", type=int, help="Ограничение числа файлов")
-    scan_parser.add_argument("--exported-root", help="Папка с результатом выгрузки ibcmd")
-    scan_parser.add_argument("--out-json", help="Файл отчёта JSON")
+    scan_parser = subparsers.add_parser("scan-corpus", help="Inventory a directory")
+    scan_parser.add_argument("--root", required=True, help="Directory of data processors and reports")
+    scan_parser.add_argument("--name-regex", help="Regular expression to filter paths")
+    scan_parser.add_argument("--limit", type=int, help="Maximum number of files")
+    scan_parser.add_argument("--exported-root", help="ibcmd export directory")
+    scan_parser.add_argument("--out-json", help="JSON report file")
     scan_parser.set_defaults(func=scan_corpus)
 
-    unpack_bin_parser = subparsers.add_parser("unpack-bin", help="Извлечь потоки контейнера")
-    unpack_bin_parser.add_argument("--bin", required=True, help="Исходный Form.bin")
-    unpack_bin_parser.add_argument("--out-dir", required=True, help="Папка для внутренних потоков и описания контейнера")
+    unpack_bin_parser = subparsers.add_parser("unpack-bin", help="Extract container streams")
+    unpack_bin_parser.add_argument("--bin", required=True, help="Source Form.bin")
+    unpack_bin_parser.add_argument("--out-dir", required=True, help="Directory for streams and container metadata")
     unpack_bin_parser.set_defaults(func=unpack_bin)
 
-    pack_bin_parser = subparsers.add_parser("pack-bin", help="Упаковать потоки контейнера")
-    pack_bin_parser.add_argument("--parts-dir", required=True, help="Каталог из unpack-bin")
-    pack_bin_parser.add_argument("--out-bin", required=True, help="Выходной файл формы")
+    pack_bin_parser = subparsers.add_parser("pack-bin", help="Pack container streams")
+    pack_bin_parser.add_argument("--parts-dir", required=True, help="Directory created by unpack-bin")
+    pack_bin_parser.add_argument("--out-bin", required=True, help="Output form file")
     pack_bin_parser.set_defaults(func=pack_bin)
 
-    dump_bin_parser = subparsers.add_parser("dump-bin", help="Разбор с дополнительными параметрами")
-    dump_bin_parser.add_argument("--bin", required=True, help="Исходный Form.bin")
+    dump_bin_parser = subparsers.add_parser("dump-bin", help="Dump with advanced options")
+    dump_bin_parser.add_argument("--bin", required=True, help="Source Form.bin")
     dump_bin_parser.add_argument("--metadata-json")
-    dump_bin_parser.add_argument("--out", required=True, help="Выходной путь к XML")
+    dump_bin_parser.add_argument("--out", required=True, help="Output XML file")
     dump_bin_parser.set_defaults(func=dump_bin)
 
     args = parser.parse_args()
     try:
         args.func(args)
     except (ValueError, OSError, ET.ParseError, etree.LxmlError) as exc:
-        parser.exit(2, f"Ошибка — {str(exc)[:400]}\n")
+        parser.exit(2, f"Error: {str(exc)[:400]}\n")
 
 
 if __name__ == "__main__":

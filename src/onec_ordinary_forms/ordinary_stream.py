@@ -318,7 +318,7 @@ def form_stream_from_object_xml(
 
     anchored = root.findall(".//Position[@anchors]")
     if anchored and root.find(".//SerializationProfile") is not None:
-        raise ValueError("Для формы с профилем используйте подробные Bindings")
+        raise ValueError("Use explicit Bindings for a form with a serialization profile")
     if auto_assign_ids:
         auto_assign_missing_ids(root)
 
@@ -664,7 +664,7 @@ def root_panel_info(
     if not isinstance(dependency_profile, list):
         dependency_profile = parent_dependencies(controls or [])
     elif root_layout.get("rootPanelPageCapacity"):
-        # Профили старой выгрузки без пустой начальной группы.
+        # Older profiles omit the initial empty group.
         if sum(isinstance(entry, str) for entry in dependency_profile) == 5:
             dependency_profile = ["0", *dependency_profile]
     current_page_index = str((root_layout or {}).get("rootPanelCurrentPageIndex", "1"))
@@ -1773,13 +1773,13 @@ def panel_pages_representation_code(element: ET.Element, *, default: str) -> str
 
 
 def panel_content_size(panel: ET.Element) -> tuple[str, str] | None:
-    """Рабочая область стандартной панели с горизонтальными закладками."""
+    """Content area of a standard panel with horizontal tabs."""
     size = position_size(panel.find("Position"))
     if not size:
         return None
     mode = panel_pages_representation_code(panel, default="1")
     if mode not in {"1", "2"}:
-        raise ValueError("Для панели без горизонтальных закладок задайте подробные Bindings")
+        raise ValueError("Use explicit Bindings for a panel without horizontal tabs")
     return panel_extent_value(size[0], 2), panel_extent_value(size[1], 20)
 
 
@@ -1808,7 +1808,7 @@ def panel_control_info_from_xml(element: ET.Element, title_record: list[object],
     if not dependency_profile:
         dependency_profile = parent_dependencies(children)
     elif len(serialization.findall("DependencyGroup")) < 6:
-        # Старые выгрузки записывали две последние нулевые группы отдельно.
+        # Older exports stored the two trailing empty groups separately.
         dependency_profile.extend(["0", "0"])
     pages_repr = panel_pages_representation_code(element, default="0" if serialization is not None else "1")
     return [
@@ -5015,7 +5015,7 @@ def bool_text_as_record(element: ET.Element, tag: str, *, default: bool) -> str:
 def asset_path_in(root: Path, name: str | Path) -> Path:
     path = (root / name).resolve()
     if Path(name).is_absolute() or not path.is_relative_to(root.resolve()):
-        raise ValueError("Путь к ресурсу должен находиться внутри каталога формы")
+        raise ValueError("The asset path must stay inside the form directory")
     return path
 
 
@@ -5125,8 +5125,8 @@ def geometry_stream_from_xml(
                 edge = index + int(use_far)
                 offset = geometry_delta(value, size) if use_far else value
                 bindings[index + i][1] = ["2", "0", str(edge), offset]
-        # У версии 8 четыре счётчика зависимостей и семь чисел раскладки.
-        # Лишний ноль здесь смещает номер вкладки при чтении Конфигуратором.
+        # Version 8 has four dependency counts and seven layout numbers.
+        # An extra zero shifts the page index read by Designer.
         page = str(page_index or 0)
         return ["8", left, top, right, bottom, layout_mode, *bindings, *dimensions, "0", "0",
                 *layout_group_tail(layout_group, layout_order, page, str(page_order or 0),

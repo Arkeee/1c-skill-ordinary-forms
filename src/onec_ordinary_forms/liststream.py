@@ -35,7 +35,7 @@ def parse_list_stream(text: str, *, allow_trailing: bool = False) -> object:
 
 
 def parse_list_stream_document(text: str, *, allow_trailing: bool = False) -> ListStreamDocument:
-    # Строим дерево за один проход, без массива Token для каждого разделителя.
+    # Build the tree in one pass without allocating a token for each separator.
     stack: list[tuple[list, str]] = []
     values: list = []
     for value, start in _scan(text):
@@ -98,7 +98,7 @@ def dumps_list_out_stream(value: object) -> str:
     return "".join(parts)
 
 
-# Кавычки внутри строк удваиваются. У base64 переносы строк входят в значение.
+# Quoted strings escape quotes by doubling them. Base64 values include line breaks.
 _TOKEN = re.compile(r'#base64:[^{}\[\],]*|"[^"]*(?:""[^"]*)*"|[{}\[\],]|[^\s"{}\[\],][^\s{}\[\],]*|"')
 
 

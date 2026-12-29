@@ -1,48 +1,69 @@
-# Создание и правка обычной формы
+# Create and edit ordinary forms
 
-[К началу](../README.md) · [Две вкладки](../examples/tabs/Form.xml) · [Команды и модуль](../examples/authoring/Form.xml)
+[Overview](../README.md) · [Tabbed example](../examples/tabs/Form.xml) · [Commands and module](../examples/authoring/Form.xml)
 
-## Новая форма
+## Edit an existing form
 
-```powershell
-ordinary-forms new work --title "Прайс" --columns Код,Товар,Цена
-ordinary-forms brief work/Form.xml --find Строки
+Use a fresh output directory for each dump. Keep the original file and work on a copy.
+
+```text
+ordinary-forms brief original/Form.bin --find Code --limit 5
+ordinary-forms dump original/Form.bin -o work/Form.xml
 ```
 
-Сначала изменяйте `work/Form.xml`. Чтобы добавить модуль, создайте `work/Form/Module.bsl`. Файл `Form.bin` содержит форму и модуль. Метаданные самой обработки хранятся отдельно.
+Edit the relevant XML nodes or `work/Form/Module.bsl`. Leave IDs, serialization profiles, resource files and unrelated fields intact. With `--base`, a missing module file retains the original module. An empty module file clears it.
 
-```powershell
-ordinary-forms validate --xml work/Form.xml
-ordinary-forms lint work/Form.xml --size 1200x720
-ordinary-forms build work/Form.xml -o result/Form.bin
-ordinary-forms lint result/Form.bin --size 1200x720
+```text
+ordinary-forms build work/Form.xml --base original/Form.bin -o result/Form.bin
+ordinary-forms dump result/Form.bin -o check/Form.xml
+ordinary-forms preview result/Form.bin -o result/form.html --size 1200x720
 ```
 
-Корень `Form` имеет версию модели `0.1`. Это независимый от версии пакета номер схемы. Задайте `Title`, `Width`, `Height`, при необходимости `Events` и `Attributes`, затем `Pages/Page`. В новой форме идентификаторы могут назначаться автоматически. Для каждого элемента задайте уникальное имя и явное положение.
+Compare the edited sections in both XML files. When moving a control, move both edges along the affected axis. If present, `right` and `bottom` must agree with the position and size. Preserve `Bindings`, both `From` and `To`, parent dependency groups and referenced IDs. Targets include `parent`, `element`, `self` and `none`.
 
-## Размеры и привязки
+A changed binding or missing default button can block a build. Inspect the differences first. Only for a deliberate layout change, use `ordinary-forms build-bin --xml work/Form.xml --base original/Form.bin --out-bin result/Form.bin --verify --allow-layout-loss`. This relaxes preservation checks. Recheck the object in a test configuration.
+
+## Create a form
+
+```text
+ordinary-forms new draft --title "Price list" --columns Code,Product,Price
+ordinary-forms brief draft/Form.xml --find Product
+```
+
+Edit `draft/Form.xml`. Add an optional module at `draft/Form/Module.bsl`. The resulting `Form.bin` contains the form and module. The owning object's metadata stays separate.
+
+The root `<Form version="0.1">` uses the XML model version, independent of the package version. Set `Title`, `Width`, `Height`, optional `Events` and `Attributes`, then `Pages/Page`. Give each control a unique name and an explicit position. New controls can receive IDs automatically.
+
+```text
+ordinary-forms validate --xml draft/Form.xml
+ordinary-forms lint draft/Form.xml --size 1200x720
+ordinary-forms build draft/Form.xml -o result/new.bin
+ordinary-forms lint result/new.bin --size 1200x720
+```
+
+## Position and resize controls
 
 ```xml
 <Position left="12" top="38" width="576" height="310" anchors="left right top bottom"/>
 ```
 
-Координаты заданы в единицах формы относительно родителя. В окне 600×360 у этой таблицы остаётся по 12 единиц справа и снизу. В окне 1200×720 она занимает 1176×670, сохраняя исходные отступы.
+Coordinates use form units relative to the parent. In a 600 × 360 window this table leaves 12 units at the right and bottom. At 1200 × 720 it grows to 1176 × 670. Reserve space below the table for any buttons.
 
-| Задача | Значение `anchors` |
+| Goal | `anchors` |
 |---|---|
-| Оставить элемент слева сверху | `left top` |
-| Растянуть заголовок по ширине | `left right top` |
-| Сохранить размеры кнопки справа снизу | `right bottom` |
-| Растянуть нижнюю строку состояния | `left right bottom` |
-| Растянуть таблицу или панель по обеим осям | `left right top bottom` |
+| Keep a control at the top left | `left top` |
+| Stretch a heading horizontally | `left right top` |
+| Keep a fixed-size button at the bottom right | `right bottom` |
+| Stretch a bottom status line horizontally | `left right bottom` |
+| Stretch a panel or table on both axes | `left right top bottom` |
 
-Один край по оси двигает весь элемент, два края меняют размер. Располагайте кнопку и таблицу в разных областях исходного макета. Привязка таблицы ко всем краям сохраняет исходный нижний отступ под кнопки.
+A single anchor on an axis preserves the size. Opposite anchors preserve both margins. Anchor nested controls to their own panel. For standard horizontal tabs the package subtracts 2 units from the panel width and 20 from its height. For other styles use explicit bindings from a verified example. Each `Pages/Page` defines a page.
 
-Вложенным элементам задавайте привязки к их собственной панели. Для стандартной панели с горизонтальными закладками расчёт учитывает рабочую область на 2 единицы меньше по ширине и на 20 по высоте. Для других вариантов используйте подробные `Bindings` проверенного образца. Число страниц задаётся узлами `Pages/Page`.
+Use `anchors` only for new layouts without a serialization profile. Do not mix it with `Bindings`, `layoutTail` or `--base`.
 
-`anchors` применяется в новых макетах без `SerializationProfile`. Не смешивайте его с `Bindings` и `layoutTail`. У выгруженной формы сохраняйте связи `From` и `To`, группы зависимостей родителя и ссылки по идентификаторам. Возможные цели — `parent`, `element`, `self`, `none`.
+## Data and columns
 
-## Таблица и реквизиты
+Set `Table/DataPath` to the form attribute name. For example, the [tabbed form](../examples/tabs/Form.xml) uses this attribute.
 
 ```xml
 <Attribute name="Данные">
@@ -50,40 +71,26 @@ ordinary-forms lint result/Form.bin --size 1200x720
 </Attribute>
 ```
 
-Свяжите `Table/DataPath` с именем реквизита. Колонки описываются в `Table/Columns`. В заготовке колонки строковые. Для числа замените соответствующий тип в колонке и проверьте тип данных, которые поступают из модуля.
+Define columns under `Table/Columns`. The `new` command creates string columns. For a numeric price, change the type and check that the module supplies matching values.
 
 ```xml
-<Column name="Цена">
+<Column name="Price">
   <Title><Item lang="ru">Цена за единицу</Item></Title>
-  <DataPath>Цена</DataPath>
+  <DataPath>Price</DataPath>
   <Width>18</Width>
   <Type><Pattern><PatternItem code="N"/></Pattern></Type>
 </Column>
 ```
 
-- Коды `S`, `N`, `B`, `D` означают строку, число, булево значение и дату. Для ссылки нужен `code="#"` и известный `uuid` типа. Сохраняйте имеющиеся `dataLinkKind`, `dataLinkSlot` и `dataLinkUuid`.
-- `saveValue="true"` относится к реквизиту формы. `Column/Width` задаёт ширину колонки, `Position@width` — ширину всего элемента. Запись `3e1` означает 30.
-- В разобранной таблице меняйте атрибут `order`. Для перестановки обменяйте значения у двух колонок. У новой колонки задайте уникальное имя, путь и тип. Не переносите чужие UUID и внутреннее описание редактора.
-- Для флажка у булевой колонки используйте `EditorControl` со значением `CheckBox`. Пример есть в [форме с командами](../examples/authoring/Form.xml).
-- У распознанного редактора поля ввода после `ValueDescriptor` идут `ChoiceButton`, `ChoiceListButton`, `ClearButton` и затем `Events`. Указывайте флаги как `true` или `false`. При правке ширины и оформления оставьте `ValueDescriptor` без изменений. После смены редактора отдельно проверьте его события и настройки выбора.
-- Порядок свойств важен. Посмотреть путь к схеме можно через `ordinary-forms schemas`. Ищите в ней `TableColumnType`.
+- Type codes `S`, `N`, `B` and `D` denote string, number, boolean and date. A reference requires `code="#"` and a known type `uuid`. Preserve existing `dataLinkKind`, `dataLinkSlot` and `dataLinkUuid`.
+- `saveValue="true"` belongs to the form attribute. `Column/Width` controls the column width. `Position@width` controls the entire widget. A width of `3e1` means 30.
+- Swap the `order` attributes to reorder two exported columns. Give new columns unique names, paths and types. Avoid copying another column's UUID or editor descriptor.
+- A boolean column can use `<EditorControl>CheckBox</EditorControl>`. See the [editor example](../examples/authoring/Form.xml).
+- Preserve `ValueDescriptor` for styling and width edits. For an input editor, the optional flags `ChoiceButton`, `ChoiceListButton` and `ClearButton` follow that descriptor and precede `Events`. Use `true` or `false`. Check events and selection settings after changing editors.
+- XML order matters. Run `ordinary-forms schemas` and find `TableColumnType` in the ordinary form schema.
 
-## Цвет, события и кнопка по умолчанию
+## Colors, events and default buttons
 
-В новой форме задавайте цвет текста через `<TextColor>#164D78</TextColor>`. Если нужен системный фон, оставьте цвет фона незаданным. Не подставляйте произвольное число как цвет.
+Set a custom text color with `<TextColor>#164D78</TextColor>`. Omit the background color to keep the system default.
 
-Имя процедуры указывается в `<Event name="ПриОткрытии">ПриОткрытии</Event>`. У команды обработчик задаётся через `Action handler="..."`. Проверьте соответствие имён процедурам модуля. Для основной кнопки используйте `<DefaultButton>true</DefaultButton>`. Не назначайте несколько основных кнопок.
-
-## Существующая форма
-
-```powershell
-ordinary-forms dump original/Form.bin -o work/Form.xml
-ordinary-forms build work/Form.xml --base original/Form.bin -o result/Form.bin
-ordinary-forms dump result/Form.bin -o check/Form.xml
-```
-
-Сверьте `work/Form.xml` и `check/Form.xml` в интересующем месте. Учитывайте обе границы элемента. Если заданы `right` и `bottom`, согласуйте их с шириной и высотой. При перемещении сдвигайте обе границы по соответствующей оси.
-
-При `--base` отсутствие файла модуля сохраняет исходный модуль. Явно пустой `Module.bsl` очищает его. Ресурсы остаются рядом с XML внутри каталога с тем же именем без расширения. Используйте отдельный каталог для каждого разбора.
-
-Защита останавливает сборку при изменении существующих привязок или потере основной кнопки. Если изменение привязок было целью, изучите различия. Только для осознанной смены разметки предусмотрена расширенная команда `build-bin --xml work/Form.xml --base original/Form.bin --out-bin result/Form.bin --verify --allow-layout-loss`. Сверьте результат в копии объекта.
+For an event, use the procedure name as the text in `<Event name="ПриОткрытии">ПриОткрытии</Event>`. Command actions use `<Action handler="КнопкаВыполнитьНажатие"/>`. Match handlers to actual module procedures. Mark at most one default push button with `<DefaultButton>true</DefaultButton>`.
