@@ -156,7 +156,6 @@ python -m onec_ordinary_forms.cli build-bin --xml work/Form.xml --base Form.bin 
 
 - [Maxon](https://github.com/mussolene/onec-ordinary-forms) — исходный проект по разбору и сборке обычных форм.
 - [Arkeee](https://github.com/Arkeee) — развитие и сопровождение проекта, адаптация под ИИ-агентов.
-- Dot (ChatGPT, OpenAI) — обзор репозитория и обновление документации.
 
 Если встретили ошибку, можете создать [обращение на GitHub](https://github.com/Arkeee/1c-skill-ordinary-forms/issues/new). Приложите версию навыка и платформы, команду, текст ошибки и минимальный обезличенный пример, если это возможно. Не публикуйте рабочие выгрузки и конфиденциальный код.
 
