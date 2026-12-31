@@ -55,13 +55,6 @@ def check_one(task):
             stats.update(parsed=1, tables=len(root.findall(".//Table")),
                          columns=len(root.findall(".//Table/Columns/Column")),
                          panels=len(root.findall(".//Panel")))
-            if size:
-                from .preview import render_html
-                stage = "preview"
-                boxes, issues, notes = layout(root, size)
-                render_html(root, size, xml.with_suffix(""))
-                stats.update(previews=1, visible=len(boxes), layout_findings=int(bool(issues)),
-                             layout_notes=int(bool(notes)), unprojected=sum(not ok for _, ok in boxes.values()))
             stage = "build"
             args = SimpleNamespace(xml=xml, out_bin=output, base=path, asset_root=None,
                                    allow_layout_loss=False, verify=True)
@@ -83,6 +76,15 @@ def check_one(task):
             if parsed != tree or repacked["module"] != original["module"]:
                 raise ValueError("Stream tree, trailing data or module changed")
             stats["repacked"] += 1
+            if size:
+                from .preview import render_html
+                from .layout import guide_records
+                stage = "preview"
+                records = guide_records(tree.value)
+                boxes, issues, notes = layout(root, size, records=records)
+                render_html(root, size, xml.with_suffix(""), records)
+                stats.update(previews=1, visible=len(boxes), layout_findings=int(bool(issues)),
+                             layout_notes=int(bool(notes)), unprojected=sum(not ok for _, ok in boxes.values()))
             if edit:
                 stage = "edit"
                 width = root.find(".//Table/Columns/Column/Width")

@@ -24,6 +24,20 @@ ordinary-forms brief result/Form.bin --find Строки
 
 `lint --size` adds a resize check. Review any unsupported bindings manually. A layout finding yields exit code 1. A note about skipped projections alone does not. Intentional overlaps and runtime visibility require judgment.
 
+For inconsistent cross-page gaps or paired offsets, the preview can estimate motion from the measured gap or the stored ratio. Dashed outlines and hover text distinguish estimates (including affected descendants) from unresolved design positions. The linter and audit keep strict checks. Preview estimates never change XML or binary data.
+
+### Guides and splitters
+
+Use the **Guides** switch in a local preview to reveal dashed blue page guides. Their coordinates are local to the page. Right and bottom guides follow the change in owner size. Left, top and custom guides keep the recorded coordinate. Guide positions are estimates, not constraints on the controls. Splitters remain visible controls and use their own bindings. The linter notes thickness changes and unrecognized guide records. Drag behavior is not simulated.
+
+Prefer Form.bin for this check. Legacy binary profiles can contain guides that the XML dump omits. An XML-only preview uses the available PageLayout entries.
+
+### Limits and repair
+
+Lint and preview check explicit positive MinWidth, MinHeight, MaxWidth and MaxHeight values in model XML. Zero gives no manual threshold. Automatic maxima are reported separately. An absent value or a raw DimensionBinding is not evidence of a numeric limit. The check never clamps the source rectangle. If an estimated rectangle collapses on resize, preview reports it and retains the design position.
+
+Run `ordinary-forms repair-anchors Form.bin` to inspect missing reverse parent links. Add `-o fixed.bin` to create a verified copy. No file is written without eligible changes. Read the skipped count even if the command succeeds. Only profiles 25 and 26 with six decoded dependency groups are eligible. The tool can restore one missing reciprocal link for a simple parent edge, a parent pair with one surviving link, or a mixed pair with a self or sibling anchor. For mixed pairs both signed offsets must match the geometry and the second target must resolve within the same owner. Only the parent record is restored. It checks signed gaps, refuses conflicting targets and never deletes existing links. Other profiles and arbitrary sibling repairs are outside this command. A zero count alone does not establish that the form is healthy. Verify the copy in the target client.
+
 ## Local collection
 
 Point the audit at the exported directory containing the `Form.bin` files.
@@ -42,7 +56,7 @@ The audit recursively checks every `Form.bin` on temporary copies. It defaults t
 | `repacked` | Re-serialize the parsed stream tree, rebuild the two-stream container and compare the re-read tree, trailing text and module. |
 | `previews` | With `--size`, generate an in-memory HTML preview of both sizes. |
 | `layout_findings`, `layout_notes` | Forms with layout diagnostics or notes at the requested size. These do not count as file processing failures. |
-| `visible`, `unprojected` | Visible placements across all pages and those retaining design positions because their bindings could not be projected. |
+| `visible`, `unprojected` | Visible placements across all pages and those the strict layout check could not project. |
 | `attempted`, `edited` | With `--edit`, attempts and successes increasing the first `Column/Width` in the dumped XML by one. The audit checks that only the form stream changed and the exported XML matches the expected edit. |
 | `no_width` | Forms reaching the edit stage without a `Column/Width` in the dump. A generated form can have a default width even if its authoring XML omitted the property. |
 | `failed` | Files failing any stage. The command exits with code 1 if any fail. |

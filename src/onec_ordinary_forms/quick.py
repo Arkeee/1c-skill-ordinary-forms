@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 import xml.etree.ElementTree as ET
 
+from .special import RANGE_SLOTS
 from .ordinary_properties import control_descriptor
 from .ordinary_stream import control_type_from_xml_tag, get_multilang_text
 
@@ -23,7 +24,7 @@ def controls(root):
             yield from controls(child)
 
 
-def load_xml(path: Path) -> ET.Element:
+def load_xml(path: Path, *, records=None) -> ET.Element:
     if path.suffix.lower() == ".xml":
         root = ET.parse(path).getroot()
         if root.tag != "Form":
@@ -31,7 +32,11 @@ def load_xml(path: Path) -> ET.Element:
         return root
     from .cli import read_source
     with tempfile.TemporaryDirectory() as work:
-        return read_source(path.read_bytes(), Path(work)).xml
+        source = read_source(path.read_bytes(), Path(work))
+        if records is not None:
+            from .layout import guide_records
+            records.update(guide_records(source.document))
+        return source.xml
 
 
 def short(text: str, limit: int = 86) -> str:
@@ -58,6 +63,8 @@ def brief(args):
         cols = node.findall("Columns/Column")
         descriptor = control_descriptor(control_type_from_xml_tag(node.tag))
         summary = f"{node.tag} {name}"
+        if find and node.get("id"):
+            summary += f" #{node.get('id')}"
         if cols:
             summary += f" [{len(cols)}]"
         if title and title != name and not cols:
@@ -105,7 +112,13 @@ def target(root, names):
         if len(matches) != 1:
             raise ValueError(f"{name} — expected one match, found {len(matches)}")
         return matches[0]
-    node = one(controls(root), names[0])
+    if names[0].startswith("#") and names[0][1:].isdigit():
+        matches = [it for it in controls(root) if it.get("id") == names[0][1:]]
+        if len(matches) != 1:
+            raise ValueError(f"{names[0]} — expected a unique control ID")
+        node = matches[0]
+    else:
+        node = one(controls(root), names[0])
     if len(names) == 2:
         node = one(node.findall("Columns/Column"), names[1])
     return node
@@ -113,6 +126,7 @@ def target(root, names):
 
 def apply(root, operations):
     edits = {}
+    seen = set()
     for operation in operations:
         path, sep, value = operation.partition("=")
         parts = path.split(".")
@@ -122,20 +136,32 @@ def apply(root, operations):
         tag = PROPERTIES.get(prop.casefold(), prop)
         element = target(root, parts)
         allowed = {"Button", "LabelDecoration", "GroupBox", "CheckBox"}
-        if (tag not in PROPERTIES.values() or
-                element.tag != "Column" and (element.tag not in allowed or tag not in {"Title", "Visible"})):
+        special = RANGE_SLOTS.get(element.tag, {})
+        if element.tag == "RadioButton":
+            special = {"SelectedValue": 4}
+        tag = next((f for f in special if f.casefold() == prop.casefold()), tag)
+        if not (tag in special or element.tag == "Column" and tag in PROPERTIES.values()
+                or element.tag in allowed and tag in {"Title", "Visible"}):
             raise ValueError(f"{path} — unsupported property for edit")
         key = (tuple(name.casefold() for name in parts), tag)
-        if key in edits:
+        if (element, tag) in seen:
             raise ValueError(f"Duplicate property — {path}")
+        seen.add((element, tag))
         field = element.find(tag)
         if field is None:
+            if tag in special:
+                raise ValueError(f"{path} — unsupported source profile")
             field = ET.SubElement(element, tag)
         if tag == "Title":
+            # A captionless group stores an empty title as ShowTitle=false.
+            if element.tag == "GroupBox" and element.findtext("ShowTitle") == "false":
+                element.remove(element.find("ShowTitle"))
             item = field.find("Item[@lang='ru']")
             if item is None:
                 item = ET.SubElement(field, "Item", lang="ru")
             item.text = value
+        elif tag in special and tag != "ShowPercent":
+            field.text = value
         elif tag == "Width":
             if not value.isdecimal() or int(value) <= 0:
                 raise ValueError("Width must be a positive integer")
@@ -154,7 +180,7 @@ def verify_edits(expected, actual, edits):
     from .cli import same_xml_section
     for (names, tag), path in edits.items():
         before, after = target(expected, names), target(actual, names)
-        if tag == "Title":
+        if tag in ("Title", "SelectedValue"):
             ok = same_xml_section(before.find(tag), after.find(tag))
         elif tag == "Width":
             ok = Decimal(before.findtext(tag)) == Decimal(after.findtext(tag, "0"))
@@ -286,5 +312,20 @@ def register(commands, build_bin, dump_bin):
     parser.add_argument("--base", type=Path, help="Original Form.bin to patch")
     parser.set_defaults(func=build_bin, asset_root=None, verify=True, allow_layout_loss=False)
 
+    from .batch import batch
+    parser = commands.add_parser("batch", help="Apply a JSON operation list to a verified copy")
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--ops", required=True, type=Path)
+    parser.add_argument("-o", "--out", required=True, type=Path)
+    parser.set_defaults(func=batch)
+
+    from .repair import repair
+    parser = commands.add_parser("repair-anchors", help="Inspect missing reverse parent links")
+    parser.add_argument("source", type=Path)
+    parser.add_argument("-o", "--out", type=Path, help="Write verified repairs to a new file")
+    parser.set_defaults(func=repair)
+
+    from .generate import register_generate
+    register_generate(commands)
     register_preview(commands)
     register_audit(commands)

@@ -14,7 +14,7 @@ PACKAGE = "onec-ordinary-forms"
 
 def files():
     for name in ("SKILL.md", "LICENSE", "README.md", "ROADMAP.md", "ordinary_forms.py",
-                 "pyproject.toml", "examples/tabs/Form.xml", "examples/authoring/Form.xml",
+                 "pyproject.toml", "examples/generate/order.json", "examples/tabs/Form.xml", "examples/authoring/Form.xml",
                  "examples/authoring/Form/Module.bsl"):
         yield ROOT / name
     for pattern in ("docs/*.md", "src/onec_ordinary_forms/*.py",

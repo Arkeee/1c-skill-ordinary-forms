@@ -1845,6 +1845,21 @@
       </xs:extension>
     </xs:complexContent>
   </xs:complexType>
+  <xs:complexType name="RadioValueType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="type" use="required">
+          <xs:simpleType>
+            <xs:restriction base="xs:string">
+              <xs:enumeration value="N"/>
+              <xs:enumeration value="B"/>
+              <xs:enumeration value="S"/>
+            </xs:restriction>
+          </xs:simpleType>
+        </xs:attribute>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
   <xs:complexType name="RadioButtonType">
     <xs:complexContent>
       <xs:extension base="ControlIdentityType">
@@ -1857,6 +1872,7 @@
           <xs:element name="ReadOnly" type="xs:boolean"/>
           <xs:element name="SkipOnInput" type="xs:boolean"/>
           <xs:element name="DataPath" type="xs:string"/>
+          <xs:element name="SelectedValue" type="RadioValueType"/>
           <xs:element name="FirstInGroup" type="xs:boolean"/>
           <xs:element name="Font" type="FontType"/>
           <xs:element name="TextColor" type="ColorType"/>

@@ -134,14 +134,9 @@ def localized_text_record(text: str, *, lang: str = "ru") -> list[object]:
 
 
 def localized_text_from_record(value: object, *, lang: str = "ru") -> str:
-    if (
-        isinstance(value, list)
-        and len(value) >= 3
-        and clean_atom(value[0]) == "1"
-        and clean_atom(value[1]) == "1"
-        and isinstance(value[2], list)
-        and len(value[2]) >= 2
-        and clean_atom(value[2][0]) == lang
-    ):
-        return clean_atom(value[2][1])
+    if (isinstance(value, list) and len(value) >= 3 and value[0] == "1"
+            and value[1] == str(len(value) - 2)):
+        for row in value[2:]:
+            if isinstance(row, list) and len(row) == 2 and clean_atom(row[0]) == lang:
+                return clean_atom(row[1])
     return ""

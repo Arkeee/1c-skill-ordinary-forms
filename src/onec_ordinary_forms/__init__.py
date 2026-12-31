@@ -12,7 +12,7 @@ __all__ = [
     "validate_form_xml",
 ]
 
-__version__ = "1.1.0b1"
+__version__ = "1.1.0b2"
 
 
 def dump_form_bin(form_bin: str | Path, out_xml: str | Path, metadata_json: str | Path | None = None) -> None:

@@ -9,9 +9,10 @@
 | `bracket.py`, `ordinary_model.py` | Index controls, form attributes and links. |
 | `ordinary_stream.py` | Encode properties, tables and layout bindings. |
 | `cli.py` | Export XML, patch the original tree and assemble a binary. |
+| `blueprint.py`, `generate.py` | [Read a specification or metadata export and lay out a new form](generate.md). |
 | `quick.py` | Search and apply a batch of property edits. |
 | `layout.py` | Interpret positions, pages, parent anchors and chains between controls. |
-| `preview.py` | Render the layout as a standalone HTML file. |
+| `preview.py`, `drawing.py`, `inspector.py` | Produce [plain or interactive HTML and SVG](visualization.md). |
 | `audit.py` | Test every exported form on temporary copies and report aggregate counts. |
 | `preservation.py` | Compare selected properties, existing bindings and default buttons. |
 

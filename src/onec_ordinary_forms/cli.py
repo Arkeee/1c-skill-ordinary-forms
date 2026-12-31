@@ -18,6 +18,8 @@ from pathlib import Path
 import base64
 import json
 
+from .ordinary_platform import CONTROL_EVENT_NAME_BY_TYPE_AND_ID
+from .special import RANGE_SLOTS, patch_special, read_special
 from onec_ordinary_forms.corpus import build_corpus_report, write_report
 from onec_ordinary_forms.formbin import (
     parse_form_bin_container,
@@ -52,6 +54,7 @@ from onec_ordinary_forms.ordinary_stream import (
     control_stream_from_xml_with_page,
     control_type_from_xml_tag,
     events_from_xml,
+    event_table_from_xml,
     form_stream_from_object_xml,
     geometry_stream_from_xml,
     get_multilang_text,
@@ -59,6 +62,7 @@ from onec_ordinary_forms.ordinary_stream import (
     localized_text_record,
     panel_pages_representation_code,
     panel_position_records,
+    reference_input_record,
     panel_state_record,
     position_size,
     root_panel_base_info_record,
@@ -317,6 +321,22 @@ def page_title(page_data: dict | None) -> str:
 
 def localized_text_from_record(value: object) -> str:
     return decode_localized_text_record(value)
+
+
+def update_caption(previous, value):
+    """Update Russian text while retaining other languages in the stream."""
+    if (isinstance(previous, list) and len(previous) >= 3 and previous[0] == "1"
+            and previous[1] == str(len(previous) - 2)
+            and all(isinstance(row, list) and len(row) == 2 for row in previous[2:])):
+        result = copy.deepcopy(previous)
+        for row in result[2:]:
+            if clean_token(row[0]) == "ru":
+                row[1] = quote_atom(value)
+                return result
+        result.append([quote_atom("ru"), quote_atom(value)])
+        result[1] = str(len(result) - 2)
+        return result
+    return localized_text_record(value)
 
 
 def item_title(item_data: dict | None, control_type: str) -> str:
@@ -1096,7 +1116,8 @@ def add_semantic_item(
                 target_name = element_index[target_id].get("name", "")
                 if target_name:
                     node.set("actionSource", target_name)
-    title = item_title(item_data, public_type)
+    # A table has no own caption slot. Do not borrow the first column caption.
+    title = "" if public_type == "Table" else item_title(item_data, public_type)
     if title:
         add_multilang_text(node, "Title", title)
     add_group_box_properties(node, public_type, item_data)
@@ -1117,6 +1138,8 @@ def add_semantic_item(
                 or str(item.get("type")) in {"InputField", "CheckBox", "RadioButton", "ChoiceField"}
             ):
                 set_text(node, "DataPath", candidate)
+    if isinstance(item_data, dict):
+        read_special(node, item_data.get("raw"))
     add_first_in_group(node, item, item_data)
     add_visible(node, item_data)
     add_read_only(node, item, item_data)
@@ -1734,6 +1757,9 @@ def add_input_field_properties(parent: ET.Element, item: dict, item_data: object
         return
     info = raw[2]
     if len(info) <= 3 or not isinstance(info[3], list) or len(info[3]) <= 1:
+        return
+    if info[3] == reference_input_record():
+        set_text(parent, "DataBindingMode", "8585207b")
         return
     data_link = info[3][1]
     if isinstance(data_link, list) and data_link and clean_token(data_link[0]) == "763308b0-510d-4302-8689-9d9f2a562598":
@@ -2456,38 +2482,6 @@ def event_binding_from_record(record: object, control_type: str) -> dict[str, st
     return {"name": event_name, "handler": handler, "uuid": uuid, "id": event_id, "title": title}
 
 
-CONTROL_EVENT_NAME_BY_TYPE_AND_ID = {
-    ("Table", "34"): "Выбор",
-    ("Table", "35"): "ПриАктивизацииСтроки",
-    ("Table", "40"): "ПередНачаломДобавления",
-    ("Table", "41"): "ПередНачаломИзменения",
-    ("Table", "42"): "ПередУдалением",
-    ("Table", "43"): "ПриНачалеРедактирования",
-    ("Table", "44"): "ПередОкончаниемРедактирования",
-    ("Table", "45"): "ПриИзмененииФлажка",
-    ("Table", "47"): "ПриВыводеСтроки",
-    ("Table", "49"): "ПриОкончанииРедактирования",
-    ("Table", "53"): "ПриПолученииДанных",
-    ("InputField", "10"): "ОкончаниеВводаТекста",
-    ("Button", "0"): "Нажатие",
-    ("Panel", "0"): "ПриСменеСтраницы",
-    ("HTMLDocumentField", "0"): "ДокументСформирован",
-    ("HTMLDocumentField", "2"): "onclick",
-    ("ListBox", "34"): "Выбор",
-    ("ListBox", "37"): "ПриАктивизацииСтроки",
-    ("ListBox", "17"): "ПриИзмененииФлажка",
-    ("CalendarField", "1"): "Выбор",
-    ("CalendarField", "2"): "ПриВыводеПериода",
-    ("CalendarField", "4"): "ПроверкаПеретаскивания",
-    ("CalendarField", "6"): "Перетаскивание",
-    ("CalendarField", "2147483647"): "ПриИзменении",
-    ("TrackBar", "2147483647"): "ПриИзменении",
-    ("GanttChart", "0"): "Выбор",
-    ("GanttChart", "1"): "ОбработкаРасшифровки",
-    ("GanttChart", "2"): "ПриОкончанииРедактированияИнтервала",
-}
-
-
 def infer_platform_event_name(control_type: str, handler: str, title: str = "", event_id: str = "") -> str:
     descriptor = control_descriptor(control_type)
     if descriptor is None:
@@ -2727,7 +2721,9 @@ def find_base_info_record(value: object) -> list[object] | None:
         return None
     if (
         len(value) >= 13
-        and clean_token(value[0]) in {"10", "16", "19"}
+        and (clean_token(value[0]) in {"10", "16", "19"}
+             or (value[0] == "15" and len(value) == 17 and isinstance(value[4], list)
+                 and isinstance(value[12], list)))
         and not isinstance(value[1], list)
         and clean_token(value[1]) in {"0", "1"}
         and isinstance(value[2], list)
@@ -3516,7 +3512,8 @@ def patch_column_values(root: ET.Element, base: SourceForm) -> bool:
     for table_id, i, slot, value in changes:
         if i >= len(tables.get(table_id, [])):
             raise ValueError(f"Cannot locate column {i + 1} of table {table_id}")
-        tables[table_id][i][slot] = value
+        body = tables[table_id][i]
+        body[slot] = update_caption(body[slot], clean_token(value[2][1])) if slot == 1 else value
     return True
 
 
@@ -3527,6 +3524,59 @@ def serialize_source(base: SourceForm) -> bytes:
     return ("\ufeff" + dumps_list_out_stream(base.document) + suffix).encode("utf-8")
 
 
+def patch_special_values(root, base):
+    """Patch scalar control fields by ID without rebuilding parent or sibling records."""
+    from .ordinary_model import parse_ordinary_form_model
+
+    leaf = {"LabelDecoration": {"Title", "Visible", "TextColor", "BackColor", "Font"},
+            "Button": {"Title", "Visible"}, "GroupBox": {"Title", "Visible", "ShowTitle"},
+            "CheckBox": {"Title", "Visible"}}
+    if not any(n.tag in ("RadioButton", *RANGE_SLOTS, *leaf) for n in root.iter()):
+        return False
+    changes = []
+
+    def compare(new, old):
+        if new.tag != old.tag or new.attrib != old.attrib:
+            return False
+        if new.tag in leaf and new.get("id") and new.find("Position") is not None:
+            allowed = leaf[new.tag]
+            left = [c for c in new if c.tag not in allowed]
+            right = [c for c in old if c.tag not in allowed]
+            if len(left) != len(right) or not all(same_xml_section(x, y) for x, y in zip(left, right)):
+                return False
+            if any(not same_xml_section(new.find(f), old.find(f)) for f in allowed):
+                changes.append((new, old))
+            return True
+        if len(new) != len(old):
+            return False
+        if not len(new):
+            return same_xml_section(new, old)
+        fields = ("SelectedValue",) if new.tag == "RadioButton" else RANGE_SLOTS.get(new.tag, {})
+        changed = False
+        for child, previous in zip(new, old):
+            if child.tag in fields and child.tag == previous.tag:
+                changed |= not same_xml_section(child, previous)
+            elif not compare(child, previous):
+                return False
+        if changed:
+            changes.append((new, old))
+        return True
+
+    if not compare(root, base.xml) or not changes:
+        return False
+    controls = parse_ordinary_form_model(base.document).flatten()
+    for element, reference in changes:
+        candidates = [c for c in controls if c.object_id == element.get("id")]
+        if len(candidates) != 1 or candidates[0].type != control_type_from_xml_tag(element.tag):
+            raise ValueError("Cannot identify a unique source control")
+        if element.tag in leaf:
+            if patch_leaf_control_record(candidates[0].raw, element, reference) is None:
+                raise ValueError("Unsupported leaf control profile")
+        else:
+            patch_special(candidates[0].raw, element, reference)
+    return True
+
+
 def patched_form_stream_from_base(
     root: ET.Element,
     base: SourceForm,
@@ -3534,7 +3584,7 @@ def patched_form_stream_from_base(
 ) -> bytes | None:
     """Patch the parsed copy and retain the original bytes and XML for verification."""
     base.ensure_editable()
-    if patch_column_values(root, base):
+    if patch_special_values(root, base) or patch_column_values(root, base):
         return serialize_source(base)
     reference_root = base.xml
     if not same_xml_section(root.find("SerializationProfile"), reference_root.find("SerializationProfile")):
@@ -3821,61 +3871,73 @@ def patch_panel_pages_info(
         if sname:
             states_by_name[sname] = st
 
-    new_states: list[list[object]] = []
-    for page in pages:
-        pname = page.get("name") or "Страница1"
-        ptitle = get_multilang_text(page, "Title") or pname
+    names = [p.get("name") or "Страница1" for p in pages]
+    previous = {p.get("name"): p for p in ref_pages}
+    if len(set(names)) != len(names) or len(previous) != len(ref_pages):
+        raise ValueError("Duplicate page name")
+    new_states = []
+    for page, pname in zip(pages, names):
         matched = states_by_name.get(pname)
-        st_copy = copy.deepcopy(matched if matched is not None else old_states[0])
-        if len(st_copy) > 1:
-            st_copy[1] = localized_text_record(ptitle)
-        if matched is None and len(st_copy) > 6:
-            st_copy[6] = quote_atom(pname)
-        if page.get("styleMode") is not None and len(st_copy) > 2 and isinstance(st_copy[2], list) and len(st_copy[2]) > 6:
-            st_copy[2][6] = page.get("styleMode", "0")
-        new_states.append(st_copy)
-    state_table[:] = ["1", str(len(new_states)), *new_states]
+        state = copy.deepcopy(matched if matched is not None else old_states[0])
+        prior = previous.get(pname)
+        if prior is None or not same_xml_section(page.find("Title"), prior.find("Title")):
+            state[1] = update_caption(state[1] if matched is not None else None,
+                                      get_multilang_text(page, "Title") or pname)
+        if matched is None and len(state) > 6:
+            state[6] = quote_atom(pname)
+        if (page.get("styleMode") is not None and len(state) > 2
+                and isinstance(state[2], list) and len(state[2]) > 6):
+            state[2][6] = page.get("styleMode")
+        new_states.append(state)
 
-    if len(pages) != len(ref_pages):
+    if names != list(previous):
         pos_idx = state_idx + 4
-        if pos_idx < len(info) and not isinstance(info[pos_idx], list) and clean_token(info[pos_idx]).isdigit():
-            old_pos_count = int(clean_token(info[pos_idx]))
-            pos_start = pos_idx + 1
-            pos_end = pos_start + old_pos_count
-            if pos_end <= len(info):
-                old_records = info[pos_start:pos_end]
-                old_by_idx: dict[int, list[list[object]]] = {}
-                for offset in range(0, len(old_records), 4):
-                    chunk = old_records[offset : offset + 4]
-                    if len(chunk) == 4 and all(isinstance(r, list) and len(r) >= 6 for r in chunk):
-                        try:
-                            old_by_idx[int(clean_token(chunk[0][5]))] = chunk
-                        except ValueError:
-                            pass
-                ref_index_by_name = { (rp.get("name") or ""): i for i, rp in enumerate(ref_pages) }
-                pos_el = element.find("Position")
-                raw_w = pos_el.get("width", "1228") if pos_el is not None else (element.findtext("Width") or "1228")
-                raw_h = pos_el.get("height", "1054") if pos_el is not None else (element.findtext("Height") or "1054")
-                new_pos_records: list[list[object]] = []
-                for new_i, page in enumerate(pages):
-                    pname = page.get("name") or ""
-                    old_i = ref_index_by_name.get(pname)
-                    chunk = copy.deepcopy(old_by_idx[old_i]) if old_i is not None and old_i in old_by_idx else None
-                    if chunk is None:
-                        chunk = panel_position_records(1, raw_w, raw_h, mode="4")
-                    for rec in chunk:
-                        if len(rec) > 5:
-                            rec[5] = str(new_i)
-                    new_pos_records.extend(chunk)
-                tail_start = pos_end
-                if tail_start < len(info) and clean_token(info[tail_start]) == "0":
-                    tail_end = tail_start + 1
-                    while tail_end < len(info) and clean_token(info[tail_end]) == "4294967295":
-                        tail_end += 1
-                    new_tail = ["0", *(["4294967295"] * max(len(pages), 1))]
-                    info[pos_idx : tail_end] = [str(len(new_pos_records)), *new_pos_records, *new_tail]
-                else:
-                    info[pos_idx:pos_end] = [str(len(new_pos_records)), *new_pos_records]
+        if pos_idx >= len(info) or not str(info[pos_idx]).isdigit():
+            raise ValueError("Unknown page layout count")
+        end = pos_idx + 1 + int(info[pos_idx])
+        records = info[pos_idx + 1:end]
+        if end > len(info) or any(not isinstance(r, list) or len(r) < 6
+                                  or not str(r[5]).isdigit() for r in records):
+            raise ValueError("Incomplete page guide list")
+        # A single layout can be shared by all tabs. Otherwise remap every
+        # guide by its own page, including custom guides and interleaved rows.
+        def unscoped(row):
+            # Custom guides may have a sentinel instead of a page number.
+            return len(row) == 9 and row[0] == "2" and row[4:6] == ["0", "2147483647"]
+
+        indexed = {int(r[5]) for r in records if not unscoped(r)}
+        if indexed and not (indexed == {0} and len(ref_pages) > 1):
+            old_names = list(previous)
+            if not indexed.issubset(range(len(old_names))):
+                raise ValueError("Page guide outside the original page list")
+            order = {name: i for i, name in enumerate(names)}
+            updated = []
+            for row in records:
+                if unscoped(row):
+                    updated.append(row)
+                    continue
+                name = old_names[int(row[5])]
+                if name in order:
+                    row = row.copy()
+                    row[5] = str(order[name])
+                    updated.append(row)
+            template = [r for r in records if r[5] == "0" and r[4] in ("1", "2", "3", "4")]
+            for index, name in enumerate(names):
+                if name not in previous:
+                    if sorted(r[4] for r in template) != ["1", "2", "3", "4"]:
+                        raise ValueError("Missing reference page guides")
+                    for row in template:
+                        row = row.copy()
+                        row[5] = str(index)
+                        updated.append(row)
+            # The marker array may contain control IDs as well as sentinel values.
+            tail = info[end + 1:end + 1 + len(old_names)]
+            if (len(tail) == len(old_names) and all(isinstance(v, str) and v.isdigit() for v in tail)
+                    and info[end] in ("0", "1")):
+                markers = dict(zip(old_names, tail))
+                info[end + 1:end + 1 + len(old_names)] = [markers.get(n, "4294967295") for n in names]
+            info[pos_idx:end] = [str(len(updated)), *updated]
+    state_table[:] = ["1", str(len(new_states)), *new_states]
     return True
 
 
@@ -3932,7 +3994,7 @@ def control_without_leaf_patchables(element: ET.Element) -> bytes:
         },
         "Button": {"DefaultButton", "DefaultAction", "PicturePosition", "Shortcut", "MultiLine"},
         "GroupBox": {"ShowTitle", "Border", "Representation"},
-        "LabelDecoration": {"Hyperlink", "DefaultAction"},
+        "LabelDecoration": {"Hyperlink", "DefaultAction", "TextColor", "BackColor", "Font"},
         "ChoiceField": {"AutoMarkIncomplete", "ReadOnly", "ChoiceButton", "ClearButton", "OpenButton", "CreateButton", "EditButton"},
         "CheckBox": set(),
     }
@@ -3996,6 +4058,29 @@ def patch_leaf_control_record(
 ) -> object | None:
     """Patch leaf control fields in place, preserving compact profiles and data links."""
 
+    if element.tag == "CommandBar" and element.findtext("Autofill") != reference_element.findtext("Autofill"):
+        old = copy.deepcopy(reference_element)
+        if old.find("Autofill") is not None and element.find("Autofill") is not None:
+            old.find("Autofill").text = element.findtext("Autofill")
+            if same_xml_section(old, element):
+                info = record[2][1]
+                if not isinstance(info, list) or len(info) < 7 or info[3] not in ("0", "1"):
+                    raise ValueError("Unsupported command bar profile")
+                info[3] = bool_record_from_xml(element, "Autofill", default=True)
+                return record
+    if element.tag in ("RadioButton", *RANGE_SLOTS):
+        fields = ("SelectedValue",) if element.tag == "RadioButton" else RANGE_SLOTS[element.tag]
+        if any(not same_xml_section(element.find(f), reference_element.find(f)) for f in fields):
+            def remaining(node):
+                clone = copy.deepcopy(node)
+                for child in list(clone):
+                    if child.tag in fields:
+                        clone.remove(child)
+                return clone
+            if not same_xml_section(remaining(element), remaining(reference_element)):
+                raise ValueError("Apply scalar and structural edits to this control separately")
+            patch_special(record, element, reference_element)
+            return record
     if element.tag not in {"InputField", "Button", "GroupBox", "LabelDecoration", "ChoiceField", "CheckBox"}:
         return None
     if not isinstance(record, list) or len(record) < 5 or not isinstance(record[2], list):
@@ -4005,6 +4090,14 @@ def patch_leaf_control_record(
 
     # BaseInfo & Title & Visible & ToolTip
     base = find_base_info_record(record[2])
+    if element.tag == "LabelDecoration":
+        from .ordinary_stream import color_record_from_xml, font_record_from_xml
+        for tag, slot in (("BackColor", 2), ("TextColor", 3), ("Font", 4)):
+            if not same_xml_section(element.find(tag), reference_element.find(tag)):
+                if base is None:
+                    raise ValueError("Unsupported label style profile")
+                base[slot] = (font_record_from_xml(element.find(tag)) if tag == "Font"
+                              else color_record_from_xml(element, tag))
     if base is not None:
         if (element.findtext("Visible") or "") != (reference_element.findtext("Visible") or ""):
             val = (element.findtext("Visible") or "").strip().lower()
@@ -4022,9 +4115,9 @@ def patch_leaf_control_record(
             if element.tag == "GroupBox" and (element.findtext("ShowTitle") or "").strip().lower() in {"false", "0"}:
                 info[1][2] = ["1", "0"]
             else:
-                info[1][2] = localized_text_record(new_title or element.get("name") or "")
+                info[1][2] = update_caption(info[1][2], new_title or element.get("name") or "")
         elif element.tag == "CheckBox" and len(info) > 1 and isinstance(info[1], list) and info[1] and isinstance(info[1][0], list) and len(info[1][0]) > 2:
-            info[1][0][2] = localized_text_record(new_title or element.get("name") or "")
+            info[1][0][2] = update_caption(info[1][0][2], new_title or element.get("name") or "")
 
     if not patch_position(record, element, reference_element):
         return None
@@ -4033,8 +4126,10 @@ def patch_leaf_control_record(
     control_type = control_type_from_xml_tag(element.tag)
     if not same_xml_section(element.find("Events"), reference_element.find("Events")):
         info = record[2]
-        if info and isinstance(info[-1], list) and info[-1] and clean_token(info[-1][0]).isdigit():
-            info[-1] = action_records(events_from_xml(element, control_type))
+        slot = 4 if element.tag == "InputField" else -1
+        if (info and slot < len(info) and isinstance(info[slot], list) and info[slot]
+                and clean_token(info[slot][0]).isdigit()):
+            info[slot] = action_records(event_table_from_xml(element.find("Events"), control_type))
         else:
             return None
 
@@ -4480,7 +4575,7 @@ def patch_table_record(
                     val = (element.findtext(row_tag) or "").strip().lower()
                     view[22] = "0" if val in {"false", "0"} else "1"
     if not same_xml_section(element.find("Events"), reference_element.find("Events")) and len(info) > 4:
-        info[4] = action_records(events_from_xml(element, "Table"))
+        info[4] = action_records(event_table_from_xml(element.find("Events"), "Table"))
     container = table_columns_container(record)
     if container is None:
         return None

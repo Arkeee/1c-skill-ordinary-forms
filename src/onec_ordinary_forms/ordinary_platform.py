@@ -77,6 +77,83 @@ ORDINARY_CONTROL_CLASS_BY_GUID = {
 ORDINARY_CONTROL_GUID_BY_TYPE = {value: key for key, value in ORDINARY_CONTROL_CLASS_BY_GUID.items()}
 
 
+# Shared by the reader and writer. IDs are local to the control class.
+CONTROL_EVENT_NAME_BY_TYPE_AND_ID = {
+    ("Table", "34"): "Выбор",
+    ("Table", "35"): "ПриАктивизацииСтроки",
+    ("Table", "40"): "ПередНачаломДобавления",
+    ("Table", "41"): "ПередНачаломИзменения",
+    ("Table", "42"): "ПередУдалением",
+    ("Table", "43"): "ПриНачалеРедактирования",
+    ("Table", "44"): "ПередОкончаниемРедактирования",
+    ("Table", "45"): "ПриИзмененииФлажка",
+    ("Table", "47"): "ПриВыводеСтроки",
+    ("Table", "49"): "ПриОкончанииРедактирования",
+    ("Table", "53"): "ПриПолученииДанных",
+    ("InputField", "10"): "ОкончаниеВводаТекста",
+    ("Button", "0"): "Нажатие",
+    ("Panel", "0"): "ПриСменеСтраницы",
+    ("HTMLDocumentField", "0"): "ДокументСформирован",
+    ("HTMLDocumentField", "2"): "onclick",
+    ("ListBox", "34"): "Выбор",
+    ("ListBox", "37"): "ПриАктивизацииСтроки",
+    ("ListBox", "17"): "ПриИзмененииФлажка",
+    ("CalendarField", "1"): "Выбор",
+    ("CalendarField", "2"): "ПриВыводеПериода",
+    ("CalendarField", "4"): "ПроверкаПеретаскивания",
+    ("CalendarField", "6"): "Перетаскивание",
+    ("CalendarField", "2147483647"): "ПриИзменении",
+    ("TrackBar", "2147483647"): "ПриИзменении",
+    ("GanttChart", "0"): "Выбор",
+    ("GanttChart", "1"): "ОбработкаРасшифровки",
+    ("GanttChart", "2"): "ПриОкончанииРедактированияИнтервала",
+    # Additional mappings from repeated event/handler pairs in the ordinary form sample.
+    ("Chart", "0"): "Выбор",
+    ("Chart", "1"): "ОбработкаРасшифровки",
+    ("CheckBox", "2147483647"): "ПриИзменении",
+    ("RadioButton", "2147483647"): "ПриИзменении",
+    ("Label", "0"): "Нажатие",
+    ("Image", "0"): "Нажатие",
+    ("ChoiceField", "1"): "НачалоВыбораИзСписка",
+    ("ChoiceField", "3"): "Очистка",
+    ("ChoiceField", "5"): "Открытие",
+    ("ChoiceField", "7"): "ОбработкаВыбора",
+    ("ChoiceField", "2147483647"): "ПриИзменении",
+    ("InputField", "1"): "НачалоВыбораИзСписка",
+    ("InputField", "2"): "НачалоВыбора",
+    ("InputField", "3"): "Очистка",
+    ("InputField", "4"): "Регулирование",
+    ("InputField", "5"): "Открытие",
+    ("InputField", "7"): "ОбработкаВыбора",
+    ("InputField", "11"): "АвтоПодборТекста",
+    ("InputField", "2147483647"): "ПриИзменении",
+    ("GraphicalSchemaField", "0"): "Выбор",
+    ("GraphicalSchemaField", "1"): "ПриАктивизации",
+    ("SpreadsheetDocumentField", "0"): "Выбор",
+    ("SpreadsheetDocumentField", "1"): "ОбработкаРасшифровки",
+    ("SpreadsheetDocumentField", "2"): "ПриАктивизацииОбласти",
+    ("SpreadsheetDocumentField", "3"): "НачалоПеретаскивания",
+    ("SpreadsheetDocumentField", "4"): "ПроверкаПеретаскивания",
+    ("SpreadsheetDocumentField", "5"): "ОкончаниеПеретаскивания",
+    ("SpreadsheetDocumentField", "6"): "Перетаскивание",
+    ("SpreadsheetDocumentField", "7"): "ПриИзмененииСодержимогоОбласти",
+    ("Table", "36"): "ПриАктивизацииКолонки",
+    ("Table", "37"): "ПриАктивизацииЯчейки",
+    ("Table", "46"): "ПриСменеТекущегоРодителя",
+    ("Table", "48"): "ВыборЗначения",
+    ("Table", "50"): "ОбработкаЗаписиНовогоОбъекта",
+    ("Table", "51"): "ПослеУдаления",
+    ("Table", "52"): "ОбработкаВыбора",
+    ("Table", "900"): "НачалоПеретаскивания",
+    ("Table", "901"): "ПроверкаПеретаскивания",
+    ("Table", "902"): "ОкончаниеПеретаскивания",
+    ("Table", "903"): "Перетаскивание",
+}
+CONTROL_EVENT_ID_BY_TYPE_AND_NAME = {
+    (tag, name): code for (tag, code), name in CONTROL_EVENT_NAME_BY_TYPE_AND_ID.items()
+}
+
+
 def ordinary_control_type(class_id: object) -> str:
     return ORDINARY_CONTROL_CLASS_BY_GUID.get(str(class_id).lower(), "")
 

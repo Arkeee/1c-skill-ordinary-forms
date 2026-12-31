@@ -155,6 +155,16 @@ def _all_atoms(value: object) -> list[str]:
 
 
 def _extract_pages(root: object) -> list[str]:
+    # The first localized string anywhere in the stream may be a child caption.
+    # Prefer the form header even when its title is empty or multilingual.
+    if isinstance(root, list) and len(root) > 1 and isinstance(root[1], list):
+        header = root[1][1] if len(root[1]) > 1 else None
+        if isinstance(header, list) and header and isinstance(header[0], list):
+            block = header[0]
+            if len(block) >= 2 and block[0] == "1" and block[1] == str(len(block) - 2):
+                titles = {_clean(row[0]): _clean(row[1]) for row in block[2:]
+                          if isinstance(row, list) and len(row) == 2}
+                return [titles.get("ru") or next(iter(titles.values()), "") or "Main"]
     for node in _walk_lists(root):
         if len(node) >= 3 and str(node[0]) == "1" and str(node[1]) == "1" and isinstance(node[2], list):
             if len(node[2]) >= 2 and _clean(node[2][0]) == "ru":

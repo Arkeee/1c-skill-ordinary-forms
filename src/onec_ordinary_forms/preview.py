@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from .layout import form_size, layout, parse_size
+from .layout import form_size, guide_records, layout, page_controls, parse_size
 from .ordinary_stream import asset_path_in, get_multilang_text, panel_pages_representation_code
 from .quick import load_xml
 
@@ -52,7 +52,11 @@ white-space:nowrap;height:19px;overflow:hidden;max-width:100%;text-overflow:elli
 .head span{border-right:1px solid #c8ccca;padding:3px 5px;min-width:24px;overflow:hidden;text-overflow:ellipsis}
 .grid{height:100%;background:repeating-linear-gradient(#fff 0 19px,#e6ebed 19px 20px)}
 .GroupBox{border:1px solid #adb4ae;align-items:start;padding-left:6px;color:#495f72;pointer-events:none}
-.Splitter{background:#cccec8}.PictureDecoration{justify-content:center}.PictureDecoration img{max-width:100%;max-height:100%}
+.guide{display:none;position:absolute;pointer-events:none;z-index:5}
+#guides:checked~.screen .guide{display:block}
+.guide.x{top:0;bottom:0;border-left:1px dashed #0085ab}
+.guide.y{left:0;right:0;border-top:1px dashed #0085ab}
+.Splitter{background:#bbbbb4}.PictureDecoration{justify-content:center}.PictureDecoration img{max-width:100%;max-height:100%}
 .approx{outline:1px dashed #ca7017;outline-offset:-1px}
 #names:checked~.screen .item:after{content:attr(data-name);position:absolute;top:0;left:0;padding:1px 3px;
 color:white;background:#1a5079eb;font:11px Consolas,monospace;pointer-events:none}
@@ -103,8 +107,10 @@ def content(node, assets):
     return {"CheckBox": "☐ ", "RadioButton": "○ "}.get(tag, "") + title(node)
 
 
-def screen(root, size, ids, assets):
-    boxes, issues, notes = layout(root, size)
+def screen(root, size, ids, assets, records):
+    lines = {}
+    estimated = set()
+    boxes, issues, notes = layout(root, size, estimated=estimated, records=records, lines=lines)
     width, height = size or form_size(root)
     if min(width, height) <= 0:
         raise ValueError("Preview requires positive form Width and Height")
@@ -123,7 +129,10 @@ def screen(root, size, ids, assets):
                 parts.append(f'<input type="radio" class="switch" name="p{group}" id="p{key}"{checked}>'
                              f'<label class="tab" title="{title(page)}" for="p{key}">{title(page)}</label>')
             parts.append('<div class="sheet">')
-            parts.extend(control(n) for n in page if n in boxes)
+            for axis, value in lines.get(page, ()):
+                direction, prop = ("x", "left") if axis == 0 else ("y", "top")
+                parts.append(f'<i class="guide {direction}" style="{prop}:{value}px"></i>')
+            parts.extend(control(n) for n in page_controls(owner, page, index) if n in boxes)
             parts.append("</div>")
         return "".join(parts) + "</div>"
 
@@ -132,7 +141,7 @@ def screen(root, size, ids, assets):
         w, h = right - x, bottom - y
         name = escape(node.get("name", node.tag))
         tag = escape(node.tag)
-        classes = "item " + tag + ("" if exact else " approx")
+        classes = "item " + tag + ("" if exact and node not in estimated else " approx")
         if tag in ("InputField", "ChoiceField", "TextDocumentField", "ListBox"):
             classes += " field"
         css = f"left:{x}px;top:{y}px;width:{max(1,w)}px;height:{max(1,h)}px"
@@ -141,6 +150,10 @@ def screen(root, size, ids, assets):
             if re.fullmatch("#[0-9a-fA-F]{6}", color):
                 css += f";{prop}:{color}"
         hint = f"{name} · {tag} · ({x}, {y}) · {w}×{h}"
+        if node in estimated:
+            hint += " · Estimated position"
+        elif not exact:
+            hint += " · Unresolved, design position"
         if node.findtext("DataPath"):
             hint += " · " + escape(node.findtext("DataPath"))
         value = pages(node) if tag == "Panel" else content(node, assets)
@@ -157,39 +170,59 @@ def screen(root, size, ids, assets):
             f'<div class="frame" style="width:{width}px;height:{height}px">{pages(root)}</div></div>')
 
 
-def render_html(root, size=None, assets=None):
+def render_html(root, size=None, assets=None, records=None):
     ids = count()
     original = form_size(root)
     sizes = [original, size] if size and size != original else [original]
     parts = ['<!doctype html><html lang="en"><meta charset="utf-8">',
              """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">""",
              '<title>Ordinary form preview</title><style>', STYLE, '</style><body>',
-             '<header><b>Ordinary form</b><span>Layout estimate · hover for geometry · dashed edges mark unresolved resizing</span></header>',
+             '<header><b>Ordinary form</b><span>Layout estimate · hover for geometry · dashed edges mark estimated or unresolved resizing</span></header>',
              '<main><input id="names" type="checkbox" class="switch"><label for="names">Show names</label>']
+    if (records and any(records.values())) or root.find(".//PageLayout") is not None:
+        parts.append('<input id="guides" type="checkbox" class="switch"><label for="guides">Guides</label>')
     for i, current in enumerate(sizes):
         checked = " checked" if current == sizes[-1] else ""
         parts.append(f'<input type="radio" name="size" id="s{i}" class="switch"{checked}>'
                      f'<label for="s{i}">{current[0]} × {current[1]}</label><div class="screen">')
-        parts.append(screen(root, current if i else None, ids, assets))
+        parts.append(screen(root, current if i else None, ids, assets, records))
         parts.append("</div>")
     return "".join(parts) + "</main></body></html>"
 
 
-def preview(args):
+def read_preview(path, work):
     from .cli import read_source
+    if path.suffix.lower() == ".xml":
+        return load_xml(path), path.with_suffix(""), None
+    source = read_source(path.read_bytes(), work)
+    return source.xml, work, guide_records(source.document)
+
+
+def preview(args):
     out = args.out
-    if out.suffix.lower() not in (".html", ".htm") or out.resolve() == args.source.resolve():
-        raise ValueError("Choose a separate .html output file")
+    svg = out.suffix.lower() == ".svg"
+    if out.suffix.lower() not in (".html", ".htm", ".svg") or out.resolve() in {
+            path.resolve() for path in (args.source, args.before) if path}:
+        raise ValueError("Choose a separate .html or .svg output file")
+    if svg and (args.interactive or args.before):
+        raise ValueError("Use HTML for comparison or interactive mode")
     size = parse_size(args.size)
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as work:
-        if args.source.suffix.lower() == ".xml":
-            root, assets = load_xml(args.source), args.source.with_suffix("")
+        folder = Path(work)
+        current = read_preview(args.source, folder / "assets")
+        root, assets, records = current
+        if svg:
+            from .drawing import draw
+            result = draw(root, size, assets, records)[0]
+        elif args.interactive or args.before:
+            from .inspector import inspector
+            before = read_preview(args.before, folder / "before") if args.before else None
+            result = inspector(current, size, before)
         else:
-            assets = Path(work) / "assets"
-            root = read_source(args.source.read_bytes(), assets).xml
-        candidate = Path(work) / "preview.html"
-        candidate.write_text(render_html(root, size, assets), encoding="utf-8")
+            result = render_html(root, size, assets, records)
+        candidate = folder / "preview"
+        candidate.write_bytes(result.encode("utf-8"))
         candidate.replace(out)
     print(f"Preview saved to {out}")
 
@@ -199,4 +232,6 @@ def register_preview(commands):
     parser.add_argument("source", type=Path)
     parser.add_argument("-o", "--out", required=True, type=Path)
     parser.add_argument("--size", help="Also show the layout at WIDTHxHEIGHT")
+    parser.add_argument("--interactive", action="store_true", help="Inspect controls and resize offline")
+    parser.add_argument("--before", type=Path, help="Compare against another form in interactive HTML")
     parser.set_defaults(func=preview)

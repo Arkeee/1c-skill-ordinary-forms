@@ -18,8 +18,10 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from .special import radio_value, validate_range
 from onec_ordinary_forms.liststream import dumps_list_out_stream, parse_list_stream
 from onec_ordinary_forms.ordinary_platform import (
+    CONTROL_EVENT_ID_BY_TYPE_AND_NAME,
     CF_FORM_CONTROLS8_FORMAT_ID,
     CF_FORM_CONTROLS_INFO8_FORMAT_ID,
     CF_FORM_CONTROLS_POSITION8_FORMAT_ID,
@@ -317,7 +319,11 @@ def form_stream_from_object_xml(
         raise ValueError("Expected public ordinary form XML root <Form>")
 
     anchored = root.findall(".//Position[@anchors]")
-    if anchored and root.find(".//SerializationProfile") is not None:
+    profiles = root.findall(".//SerializationProfile")
+    # A standalone FormObject descriptor has no stored geometry or dependencies.
+    only_object = (len(profiles) == 1 and profiles[0] is root.find("SerializationProfile")
+                   and len(profiles[0]) == 1 and profiles[0][0].tag == "FormObject")
+    if anchored and profiles and not only_object:
         raise ValueError("Use explicit Bindings for a form with a serialization profile")
     if auto_assign_ids:
         auto_assign_missing_ids(root)
@@ -1261,6 +1267,12 @@ def form_object_info_from_xml(root: ET.Element) -> list[object] | None:
     state_kind = form_object.get("stateKind")
     if state_kind is None:
         return [uuid, kind]
+    # Only new forms use these empty event tables. Never replace a dumped object profile.
+    fresh = serialization.find("RootRecord") is None and serialization.find("RootPanel") is None
+    if fresh and kind == "1" and state_kind == "4" and uuid == "4b7f5926-3927-48c8-a955-c1b03658f9c4":
+        return [uuid, kind, ["4", ["0"], "1", "3", "3", "0"]]
+    if fresh and kind == "1" and state_kind == "2" and uuid == "c5251418-7f99-4a2f-ba62-7f3c9e7bf914":
+        return [uuid, kind, ["2", form_object.get("stateMode", "0"), ["0"], "0"]]
     return [
         uuid,
         kind,
@@ -2043,7 +2055,17 @@ def input_field_control_info(element: ET.Element, actions: list[object], type_pa
     ]
 
 
+REFERENCE_INPUT_SOURCE = "8585207b-9ca7-425b-9385-e8fd67c4e148"
+
+
+def reference_input_record():
+    return ["1", [REFERENCE_INPUT_SOURCE,
+                  ["5", "0", "0", "00000000-0000-0000-0000-000000000000", ["1", "0"]]]]
+
+
 def input_field_data_source_record(element: ET.Element) -> list[object]:
+    if element.findtext("DataBindingMode") == "8585207b":
+        return reference_input_record()
     if (element.findtext("DataBindingMode") or "").strip() == "763308b0":
         return ["1", ["763308b0-510d-4302-8689-9d9f2a562598", ["0"]]]
     if element.findtext("DataPath"):
@@ -2426,7 +2448,8 @@ def radio_button_control_info(
     actions: list[object],
     type_pattern: list[object] | None = None,
 ) -> list[object]:
-    pattern = type_pattern or [quoted_atom("B")]
+    selected = element.find("SelectedValue")
+    pattern = type_pattern or [quoted_atom(selected.get("type", "B") if selected is not None else "B")]
     return [
         "4",
         [quoted_atom("Pattern"), pattern],
@@ -2439,7 +2462,7 @@ def radio_button_control_info(
             "0",
         ],
         "0",
-        [pattern[0], "0"] if pattern else [quoted_atom("B"), "0"],
+        radio_value(element, pattern),
         action_records(actions),
     ]
 
@@ -3477,6 +3500,7 @@ def html_document_field_control_info(actions: list[object]) -> list[object]:
 
 
 def progress_bar_control_info(element: ET.Element) -> list[object]:
+    validate_range(element)
     return [
         "0",
         [
@@ -3506,6 +3530,7 @@ def progress_bar_base_info_record(element: ET.Element) -> list[object]:
 
 
 def track_bar_control_info(element: ET.Element, actions: list[object]) -> list[object]:
+    validate_range(element)
     return [
         "1",
         [
@@ -4282,21 +4307,6 @@ def table_control_info(element: ET.Element, actions: list[object], type_pattern:
     ]
 
 
-TABLE_EVENT_ID_BY_NAME = {
-    "Выбор": "34",
-    "ПриАктивизацииСтроки": "35",
-    "ПередНачаломДобавления": "40",
-    "ПередНачаломИзменения": "41",
-    "ПередУдалением": "42",
-    "ПриНачалеРедактирования": "43",
-    "ПередОкончаниемРедактирования": "44",
-    "ПриИзмененииФлажка": "45",
-    "ПриВыводеСтроки": "47",
-    "ПриОкончанииРедактирования": "49",
-    "ПриПолученииДанных": "53",
-}
-
-
 def table_data_source_record(element: ET.Element, pattern: list[object] | None = None) -> list[object]:
     ds = element.find("DataSource")
     if ds is not None and ds.get("guid"):
@@ -4971,31 +4981,7 @@ def event_platform_id(event: ET.Element, control_type: str = "") -> str:
     event_name = event.get("name", "")
     if event.get("id"):
         return event.get("id", "2147483647")
-    if control_type == "Table":
-        return TABLE_EVENT_ID_BY_NAME.get(event_name, "2147483647")
-    if control_type == "Button":
-        return "0"
-    if control_type == "Panel" and event_name == "ПриСменеСтраницы":
-        return "0"
-    if control_type == "HTMLDocumentField":
-        if event_name == "onclick":
-            return "2"
-        if event_name == "ДокументСформирован":
-            return "0"
-    if control_type == "InputField" and event_name == "ОкончаниеВводаТекста":
-        return "10"
-    if control_type == "ListBox":
-        return {"Выбор": "34", "ПриАктивизацииСтроки": "37", "ПриИзмененииФлажка": "17"}.get(event_name, "2147483647")
-    if control_type == "CalendarField":
-        return {
-            "Выбор": "1",
-            "ПриВыводеПериода": "2",
-            "ПроверкаПеретаскивания": "4",
-            "Перетаскивание": "6",
-        }.get(event_name, "2147483647")
-    if control_type == "GanttChart":
-        return {"Выбор": "0", "ОбработкаРасшифровки": "1", "ПриОкончанииРедактированияИнтервала": "2"}.get(event_name, "2147483647")
-    return "2147483647"
+    return CONTROL_EVENT_ID_BY_TYPE_AND_NAME.get((control_type, event_name), "2147483647")
 
 
 def text_or_default(element: ET.Element, tag: str, default: str) -> str:

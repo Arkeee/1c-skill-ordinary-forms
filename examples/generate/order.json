@@ -1,0 +1,16 @@
+{
+  "title": "Customer order",
+  "fields": [
+    {"name": "Number", "title": "Order number"},
+    {"name": "Date", "type": "D"},
+    "Customer",
+    "Warehouse",
+    {"name": "Total", "type": "N"},
+    {"name": "Approved", "type": "B"}
+  ],
+  "tables": [
+    {"name": "Goods", "columns": ["Code", "Product", {"name": "Quantity", "type": "N"}, {"name": "Price", "type": "N"}]},
+    {"name": "Services", "columns": ["Service", {"name": "Amount", "type": "N"}]}
+  ],
+  "buttons": ["Save", "Close"]
+}
