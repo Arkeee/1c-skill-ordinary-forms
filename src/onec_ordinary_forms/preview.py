@@ -29,28 +29,27 @@ main>.switch:checked+label{background:#225e7f;color:white}
 .screen{position:absolute;left:22px;top:76px;padding:0 22px 24px 0}
 summary{cursor:pointer;color:#285b77;padding:0 0 12px}
 details{max-width:760px}li{margin:4px 0}
-.window{box-shadow:0 5px 16px #28445b24;border:1px solid #8e9ba8;width:max-content;background:#f4f3ec}
-.caption{height:28px;background:linear-gradient(#ecf2f7,#d4e0ea);font-weight:600;padding:4px 8px;overflow:hidden;
+.window{box-shadow:0 5px 16px #28445b24;border:1px solid #8e9ba8;width:max-content;background:#fcfaeb}
+.caption{height:23px;background:#d1d1d1;font: bold 11px Tahoma,sans-serif;font-weight:600;padding:4px 8px;overflow:hidden;
 white-space:nowrap;text-overflow:ellipsis;border-bottom:1px solid #aeb8bf}
-.caption b{display:inline-block;color:#b72114;background:#ffdb58;padding:0 5px;margin-right:8px}
-.frame{position:relative;font:12px Tahoma,'Segoe UI',sans-serif;overflow:hidden;color:#202124}
+.frame{position:relative;font:11px Tahoma,'Segoe UI',sans-serif;overflow:hidden;color:#202124}
 .pages{display:flex;align-items:flex-start;height:100%}
 .tab{min-width:0;background:#e2e3dd;border:1px solid #b1b2aa;border-radius:3px 3px 0 0;padding:1px 9px;
 white-space:nowrap;height:19px;overflow:hidden;max-width:100%;text-overflow:ellipsis}
-.switch:checked+.tab{border-top:2px solid #d5982b;background:#fffef9}
-.sheet{position:absolute;inset:19px 0 0;background:#f8f8f3;border-top:1px solid #b1b2aa;overflow:hidden}
-.single>.sheet{display:block;inset:0;border:0;background:transparent}
+.switch:checked+.tab{border-top:1px solid #b1b2aa;background:#fffef9}
+.sheet{position:absolute;inset:19px 0 0;background:#fcfaeb;border-top:1px solid #b1b2aa;overflow:hidden}
+.single>.sheet{display:block;outline:none;inset:0;border:0;background:transparent}
 .bottom{align-items:flex-end}.bottom>.sheet{inset:0 0 19px}
 .item{position:absolute;overflow:hidden;white-space:pre-wrap;display:flex;align-items:center;line-height:1.2}
 .item:hover{outline:1px solid #1986b1;outline-offset:-1px}
-.Panel,.Table{display:block;border:1px solid #b2b4ac}
-.Button,.CommandBar,.head{background:linear-gradient(#fffefb,#e0dfd6);border:1px solid #a7aaa4;white-space:nowrap}
-.Button{justify-content:center;border-radius:3px}.CommandBar{gap:14px;padding:0 6px}
+.Panel,.Table{display:block}.Panel{border:0}.tab{margin-right:5px}.sheet{outline:1px solid #b2b4ac;outline-offset:-1px;border:0}
+.Button,.CommandBar,.head{background:linear-gradient(#fffef7,#eee8cf);border:1px solid #a7aaa4;white-space:nowrap}
+.Button{justify-content:center;border-radius:3px}.CommandBar{gap:12px;padding:0 5px;background:#f6f2dc;border:0;border-bottom:1px solid #b2ac98}.CommandBar.right{justify-content:flex-end;border-bottom:0;border-top:1px solid #b2ac98}
 .Table,.field{background:white;border:1px solid #929c9d}
-.field{padding:0 4px;color:#727d83;white-space:nowrap;justify-content:space-between}
-.head{border:0;border-bottom:1px solid #bfc6c9;display:flex;height:22px;min-width:100%}
-.head span{border-right:1px solid #c8ccca;padding:3px 5px;min-width:24px;overflow:hidden;text-overflow:ellipsis}
-.grid{height:100%;background:repeating-linear-gradient(#fff 0 19px,#e6ebed 19px 20px)}
+.field .number{margin-left:auto}.field{padding:0 4px;color:#242424;white-space:nowrap;justify-content:space-between}
+.head{border:0;border-bottom:1px solid #bfc6c9;display:flex;height:21px;min-width:100%}
+.head span{border-right:1px solid #c8ccca;padding:3px 0;text-indent:4px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.grid{height:100%;background:white}
 .GroupBox{border:1px solid #adb4ae;align-items:start;padding-left:6px;color:#495f72;pointer-events:none}
 .guide{display:none;position:absolute;pointer-events:none;z-index:5}
 #guides:checked~.screen .guide{display:block}
@@ -80,7 +79,39 @@ def picture(node, assets):
     return "▧ " + title(node)
 
 
-def content(node, assets):
+def input_defaults(root):
+    """Empty form values only. A data path is a binding, not a displayed value."""
+    def kind(item):
+        parts = item.findall("Pattern/PatternItem") if item is not None else []
+        return parts[0].get("code") if len(parts) == 1 else None
+
+    types = {a.get("name"): kind(a.find("Type")) for a in root.findall("Attributes/Attribute")}
+    result = {}
+    for node in root.iter("InputField"):
+        code = kind(node.find("ValueType")) or types.get(node.findtext("DataPath"))
+        value = "0" if code == "N" else "  .  .      :  :" if code == "D" else ""
+        choice = node.findtext("ChoiceButton") in ("true", "1")
+        result[node] = value, ("▦" if code == "D" else "…") if choice else ""
+    return result
+
+
+def bar_labels(node):
+    labels = [get_multilang_text(b, "Title") or b.get("standardCommand") or b.get("name", "")
+              for b in node.findall("Buttons//Button") if b.get("visible") not in ("0", "false")
+              and b.get("kind") != "2"]
+    if node.findtext("Autofill") in ("true", "1"):
+        if node.get("actionSource"):
+            return ["⊕", "⧉", "✎", "×", "OK", "↑", "↓", "А↓", "Я↓", *labels]
+        return ["❔", *labels]
+    return labels
+
+
+def right_bar(node):
+    graph = node.find("SerializationProfile/ActionGraph")
+    return node.findtext("ButtonAlignment") == "right" or (graph is not None and graph.get("actionAlignment") == "2")
+
+
+def content(node, assets, defaults=None):
     tag = node.tag
     if tag == "Table":
         headers = []
@@ -94,12 +125,13 @@ def content(node, assets):
             headers.append(f'<span style="flex:{width:g}" title="{title(col)}">{title(col)}</span>')
         return '<div class="head">' + "".join(headers) + '</div><div class="grid"></div>'
     if tag == "CommandBar":
-        buttons = [f"<span>{title(b)}</span>" for b in node.findall("Buttons//Button")
-                   if b.get("visible") not in ("0", "false")]
-        return "".join(buttons) or title(node)
+        return "".join(f"<span>{escape(label)}</span>" for label in bar_labels(node)) or title(node)
     if tag == "PictureDecoration":
         return picture(node, assets)
-    if tag in ("InputField", "ChoiceField", "TextDocumentField", "ListBox"):
+    if tag == "InputField":
+        value, icon = (defaults or {}).get(node, ("", ""))
+        return ('<span class="number">' if value == "0" else '<span>') + value + '</span>' + icon
+    if tag in ("ChoiceField", "TextDocumentField", "ListBox"):
         return "<span>" + escape(node.findtext("DataPath") or "") + "</span>" + (
             "▾" if tag == "ChoiceField" else "…" if tag == "InputField" else "")
     if tag == "Splitter":
@@ -108,6 +140,7 @@ def content(node, assets):
 
 
 def screen(root, size, ids, assets, records):
+    defaults = input_defaults(root)
     lines = {}
     estimated = set()
     boxes, issues, notes = layout(root, size, estimated=estimated, records=records, lines=lines)
@@ -144,6 +177,8 @@ def screen(root, size, ids, assets, records):
         classes = "item " + tag + ("" if exact and node not in estimated else " approx")
         if tag in ("InputField", "ChoiceField", "TextDocumentField", "ListBox"):
             classes += " field"
+        if tag == "CommandBar" and right_bar(node):
+            classes += " right"
         css = f"left:{x}px;top:{y}px;width:{max(1,w)}px;height:{max(1,h)}px"
         for key, prop in (("BackColor", "background"), ("TextColor", "color")):
             color = node.findtext(key) or ""
@@ -156,7 +191,7 @@ def screen(root, size, ids, assets, records):
             hint += " · Unresolved, design position"
         if node.findtext("DataPath"):
             hint += " · " + escape(node.findtext("DataPath"))
-        value = pages(node) if tag == "Panel" else content(node, assets)
+        value = pages(node) if tag == "Panel" else content(node, assets, defaults)
         return f'<div class="{classes}" title="{hint}" data-name="{name}" style="{css}">{value}</div>'
 
     messages = issues + notes
@@ -166,7 +201,7 @@ def screen(root, size, ids, assets, records):
         report += "<li>Showing the first 100. Use lint for more.</li>"
     caption = escape(get_multilang_text(root, "Title") or "Ordinary form")
     return (report + '</ul></details><div class="window">'
-            f'<div class="caption" style="width:{width}px"><b>1C</b>{caption}</div>'
+            f'<div class="caption" style="width:{width}px">{caption}</div>'
             f'<div class="frame" style="width:{width}px;height:{height}px">{pages(root)}</div></div>')
 
 

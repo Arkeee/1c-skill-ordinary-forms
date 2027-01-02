@@ -50,4 +50,8 @@ RadioButton uses one typed `SelectedValue` per control, for example `<SelectedVa
 
 ProgressBar and TrackBar expose MinimumValue, MaximumValue, Step, BigStep and Orientation. ProgressBar also exposes ShowPercent and DisplayStyle. TrackBar supports MarkStep in profiles 4 and 5. Keep numeric codes from a known fixture. Use `edit` for several related properties, since every intermediate batch step must be valid.
 
+## Column editing and placement
+
+Column `ReadOnly` changes the read-only flag in the column style. It preserves the other style bits and the existing row layout. The XML dump exposes placement separately as `Location` (omitted for a new column, `1` for the next row). To correct a column already moved by an older editor, dump the original binary again, check the intended placement, and remove that column's `Location` element for a separate column. Set `ReadOnly` explicitly and build with the same binary as `--base`. Older XML dumps can conflate these properties.
+
 [Palette evidence](palette.md) · [Verification limits](validation.md)

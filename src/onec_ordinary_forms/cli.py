@@ -69,6 +69,7 @@ from onec_ordinary_forms.ordinary_stream import (
     shortcut_record_from_xml,
     shortcut_text_from_record,
     table_column_pattern_record_from_xml,
+    column_style_with_read_only,
     table_column_record,
     table_column_type_pattern_from_xml,
     table_column_value_payload_from_xml,
@@ -1975,6 +1976,8 @@ def add_table_columns(parent: ET.Element, item: dict, item_data: object, asset_r
             set_text(column_node, "Visible", "false")
         if column["read_only"] == "1":
             set_text(column_node, "ReadOnly", "true")
+        if column["location"] != "0":
+            set_text(column_node, "Location", column["location"])
         if column["column_kind"] != "0":
             set_text(column_node, "ColumnKind", column["column_kind"])
         set_text(column_node, "CheckMode", column["check_mode"])
@@ -2055,7 +2058,9 @@ def table_columns_from_item_data(item_data: object) -> list[dict[str, object]]:
         style = clean_token(body[9]) if len(body) > 9 else "12590592"
         text_color = body[17] if len(body) > 17 and isinstance(body[17], list) and not is_default_color_record(body[17]) else []
         visible = clean_token(body[25]) if len(body) > 25 else "1"
-        read_only = clean_token(body[26]) if len(body) > 26 else "0"
+        read_only = "1" if int(style) & 2 else "0"
+        style = column_style_with_read_only(style, "0")
+        location = clean_token(body[26]) if len(body) > 26 else "0"
         column_kind = clean_token(body[27]) if len(body) > 27 else "0"
         check_mode = clean_token(body[28]) if len(body) > 28 else "4"
         output_mode = clean_token(body[29]) if len(body) > 29 else "0"
@@ -2099,6 +2104,7 @@ def table_columns_from_item_data(item_data: object) -> list[dict[str, object]]:
                     "text_color": text_color,
                     "visible": visible,
                     "read_only": read_only,
+                    "location": location,
                     "column_kind": column_kind,
                     "check_mode": check_mode,
                     "output_mode": output_mode,
@@ -3449,6 +3455,14 @@ def same_xml_section(left: ET.Element | None, right: ET.Element | None) -> bool:
             and all(same_xml_section(a, b) for a, b in zip(left, right)))
 
 
+def set_column_slot(body, slot, value):
+    # Designer restores the column width from slot 45 on import. Preserve
+    # distinct values and unknown profiles until their semantics are verified.
+    if slot == 4 and (body[0], len(body)) in (("19", 46), ("23", 52)) and body[45] == body[4]:
+        body[45] = value
+    body[slot] = value
+
+
 def patch_column_values(root: ET.Element, base: SourceForm) -> bool:
     """For scalar edits keep every structural record, even on multi-page forms.
 
@@ -3458,7 +3472,7 @@ def patch_column_values(root: ET.Element, base: SourceForm) -> bool:
     from .ordinary_model import parse_ordinary_form_model
 
     changes = []
-    slots = {"Width": 4, "Visible": 25, "ReadOnly": 26, "Title": 1}
+    slots = {"Width": 4, "Visible": 25, "ReadOnly": 9, "Title": 1}
 
     def compare(new, old, table_id=None):
         if new.tag != old.tag or new.attrib != old.attrib:
@@ -3513,7 +3527,11 @@ def patch_column_values(root: ET.Element, base: SourceForm) -> bool:
         if i >= len(tables.get(table_id, [])):
             raise ValueError(f"Cannot locate column {i + 1} of table {table_id}")
         body = tables[table_id][i]
-        body[slot] = update_caption(body[slot], clean_token(value[2][1])) if slot == 1 else value
+        if slot == 1:
+            value = update_caption(body[slot], clean_token(value[2][1]))
+        elif slot == 9:
+            value = column_style_with_read_only(body[slot], value)
+        set_column_slot(body, slot, value)
     return True
 
 
@@ -4467,7 +4485,7 @@ def patch_table_column(
     changed = [
         slot for tag, slot in (
             ("Title", 1), ("Width", 4), ("Style", 9), ("Picture", 11),
-            ("TextColor", 17), ("Font", 22), ("Visible", 25), ("ReadOnly", 26),
+            ("TextColor", 17), ("Font", 22), ("Visible", 25), ("ReadOnly", 9), ("Location", 26),
             ("ColumnKind", 27), ("CheckMode", 28), ("OutputMode", 29),
             ("PresentationIndex", 32), ("UsePicture", 33), ("Format", 34),
             ("DataPathMode", 37),
@@ -4481,7 +4499,7 @@ def patch_table_column(
         if generated is None or max(changed) >= min(len(body), len(generated)):
             return None
         for slot in changed:
-            body[slot] = generated[slot]
+            set_column_slot(body, slot, generated[slot])
     return record
 
 

@@ -114,3 +114,66 @@ def test_column_duplicate_only_blocks_ambiguous_target(sample):
         batch.column(sample, raw, table, {"op": "remove-column", "name": "Код"})
     result = batch.column(sample, raw, table, {"op": "add-column", "name": "Other"})
     assert result[-1][0] == "other"
+
+
+@pytest.mark.parametrize("kind,length", [("19", 46), ("23", 52)])
+@pytest.mark.parametrize("scalar", [True, False])
+def test_column_width_updates_both_slots(sample, kind, length, scalar):
+    raw = next(c.raw for c in parse_ordinary_form_model(sample.document).flatten() if c.type == "Table")
+    columns = cli.table_view_from_item_data({"raw": raw})[23]
+    body = cli.unwrap_table_column(columns[1])[4]
+    body[0] = kind
+    del body[length:]
+    assert len(body) == length and body[4] == body[45]
+    before = copy.deepcopy(body)
+    edited = copy.deepcopy(sample.xml)
+    edited.find(".//Table/Columns/Column/Width").text = "37"
+    if scalar:
+        assert cli.patch_column_values(edited, sample)
+    else:
+        path = ".//Table/Columns/Column"
+        assert cli.patch_table_column(columns[1], edited.find(path), sample.xml.find(path)) is not None
+    before[4] = before[45] = "37"
+    assert body == before
+
+
+@pytest.mark.parametrize("kind,second", [("19", "12"), ("18", "24")])
+def test_column_width_preserves_unconfirmed_slots(kind, second):
+    body = [kind] + ["0"] * 45
+    body[4], body[45] = "24", second
+    cli.set_column_slot(body, 4, "37")
+    assert (body[4], body[45]) == ("37", second)
+
+
+@pytest.mark.parametrize("location", ["0", "1", "2"])
+@pytest.mark.parametrize("readonly", [True, False])
+def test_column_read_only_independent_of_location(sample, location, readonly):
+    raw = next(c.raw for c in parse_ordinary_form_model(sample.document).flatten() if c.type == "Table")
+    data = {"raw": raw}
+    record = cli.table_view_from_item_data(data)[23][1]
+    body = cli.unwrap_table_column(record)[4]
+    # Designer 8.3.27: 12590592 -> 12590594, location is a separate slot.
+    body[9] = "12590592" if readonly else "12590594"
+    body[26] = location
+    col = sample.xml.find(".//Table/Columns/Column")
+    if location != "0":
+        ET.SubElement(col, "Location").text = location
+    if not readonly:
+        ET.SubElement(col, "ReadOnly").text = "true"
+    before = copy.deepcopy(body)
+    edited = copy.deepcopy(sample.xml)
+    target = edited.find(".//Table/Columns/Column")
+    if readonly:
+        ET.SubElement(target, "ReadOnly").text = "true"
+    else:
+        target.find("ReadOnly").text = "false"
+    assert cli.patch_column_values(edited, sample)
+    before[9] = "12590594" if readonly else "12590592"
+    assert body == before
+    parsed = cli.table_columns_from_item_data(data)[0]
+    assert (parsed["read_only"], parsed["location"]) == (str(int(readonly)), location)
+    generated = cli.unwrap_table_column(cli.table_column_record(target, 0))[4]
+    assert (generated[9], generated[26]) == (before[9], location)
+    body[9] = "12590592" if readonly else "12590594"
+    assert cli.patch_table_column(record, target, col) is not None
+    assert body == before

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "onec-ordinary-forms"
-version = "1.1.0b2"
+version = "1.1.0"
 description = "Разбор, редактирование, предпросмотр и сборка обычных форм 1С"
 requires-python = ">=3.10"
 readme = "README.md"

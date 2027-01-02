@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 from .layout import SIDES, anchor_sides, form_size, layout, page_controls, rectangle
 from .ordinary_stream import get_multilang_text, panel_pages_representation_code
-from .preview import picture
+from .preview import bar_labels, input_defaults, picture, right_bar
 
 PROBE = 8192
 
@@ -36,7 +36,7 @@ def columns(node):
     return items
 
 
-def paint(svg, node, assets):
+def paint(svg, node, assets, defaults):
     tag = node.tag
     field = tag in ("InputField", "ChoiceField", "TextDocumentField", "ListBox")
     fill = "#fff" if field or tag == "Table" else "#efefe8"
@@ -53,8 +53,8 @@ def paint(svg, node, assets):
     if tag == "Panel" or tag == "Splitter":
         return
     if tag == "Table":
-        sub(svg, "rect", width="100%", height="100%", fill="url(#rows)")
-        sub(svg, "rect", width="100%", height=22, fill="#e1e5e5")
+        sub(svg, "rect", width="100%", height="100%", fill="#fff")
+        sub(svg, "rect", width="100%", height=21, fill="url(#rows)")
         visible = [c for c in columns(node) if c.findtext("Visible") not in ("0", "false")]
         widths = []
         for col in visible:
@@ -65,7 +65,7 @@ def paint(svg, node, assets):
         left, total = 0, sum(widths)
         for col, width in zip(visible, widths):
             x = f"{100 * left / total:.6f}%"
-            sub(svg, "line", x1=x, x2=x, y1=0, y2="100%", stroke="#d0d6d8")
+            sub(svg, "line", x1=x, x2=x, y1=0, y2=22, stroke="#d0d6d8")
             head = sub(svg, "svg", x=x, width=f"{100 * width / total:.6f}%", height=22, overflow="hidden")
             text(head, caption(col), color=ink)
             left += width
@@ -76,8 +76,17 @@ def paint(svg, node, assets):
             sub(svg, "image", href=match[1], width="100%", height="100%")
             return
     if tag == "CommandBar":
-        labels = [caption(b) for b in node.findall("Buttons//Button") if b.get("visible") not in ("0", "false")]
-        value = "     ".join(labels) or caption(node)
+        value = "     ".join(bar_labels(node)) or caption(node)
+        if right_bar(node):
+            text(svg, value, "100%", "50%", dx=-6, text_anchor="end", dominant_baseline="central")
+            return
+    elif tag == "InputField":
+        value, icon = defaults[node]
+        if value == "0" and not icon:
+            text(svg, value, "100%", "50%", dx=-4, text_anchor="end", dominant_baseline="central")
+            return
+        if icon:
+            text(svg, icon, "100%", "50%", dx=-4, text_anchor="end", dominant_baseline="central")
     elif field:
         value = node.findtext("DataPath", "")
         ink = "#687682"
@@ -116,6 +125,8 @@ def connections(node):
 
 def describe(node):
     props = {}
+    if node.tag == "CommandBar":
+        props["ActionSource"] = node.get("actionSource", "Форма")
     if node.get("id"):
         props["ID"] = node.get("id")
     for child in node:
@@ -172,11 +183,13 @@ def draw(root, size=None, assets=None, records=None, *, interactive=False):
         probe = layout(root, (original[0]+PROBE, original[1]+PROBE), estimated=approx,
                        records=records, lines=guides)[0]
     svg = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", width=str(width),
-                     height=str(height), attrib={"font-family": "Tahoma, sans-serif", "font-size": "12"})
+                     height=str(height), attrib={"font-family": "Tahoma, sans-serif", "font-size": "11"})
     sub(svg, "title").text = caption(root)
-    grid = sub(sub(svg, "defs"), "pattern", id="rows", width=1, height=20, patternUnits="userSpaceOnUse")
-    sub(grid, "path", d="M0 19.5 H1", stroke="#e0e5e7")
-    sub(svg, "rect", width="100%", height="100%", fill="#f7f7f2")
+    header = sub(sub(svg, "defs"), "linearGradient", id="rows", x1=0, y1=0, x2=0, y2=1)
+    sub(header, "stop", offset="0%", stop_color="#fffef7")
+    sub(header, "stop", offset="100%", stop_color="#eee8cf")
+    defaults = input_defaults(root)
+    sub(svg, "rect", width="100%", height="100%", fill="#fcfaeb")
     data = {"title": caption(root), "size": original, "nodes": [], "notes": notes[:50], "probe": PROBE}
 
     def pages(owner, container, path):
@@ -184,11 +197,13 @@ def draw(root, size=None, assets=None, records=None, *, interactive=False):
         mode = panel_pages_representation_code(owner, default="1")
         tabs = len(items) > 1 or (owner is not root and mode != "0")
         bottom = mode == "2"
+        tab_x = 0
         for index, page in enumerate(items):
             if tabs:
-                step = 100 / len(items)
-                tab = sub(container, "svg", x=f"{index*step}%", y="100%" if bottom else 0,
-                          width=f"{step}%", height=19, overflow="hidden", data_tab=index)
+                step = 18 + 6 * len(caption(page))
+                tab = sub(container, "svg", x=tab_x, y="100%" if bottom else 0,
+                          width=step, height=19, overflow="hidden", data_tab=index)
+                tab_x += step + 5
                 if bottom:
                     tab.set("transform", "translate(0,-19)")
                 sub(tab, "rect", width="100%", height=19, fill="#fff" if not index else "#e1e4df",
@@ -225,7 +240,7 @@ def draw(root, size=None, assets=None, records=None, *, interactive=False):
                 key=identity(node, counts), path=path, props=props, links=links,
                 box=base, initial=boxes[node][0], delta=[v-u for u, v in zip(base, future)],
                 approx=not ok or not valid or node in estimated or node in approx, hidden=node in hidden))
-        paint(element, node, assets)
+        paint(element, node, assets, defaults)
         if node.tag == "Panel":
             pages(node, element, path + [node.get("name", "")])
 

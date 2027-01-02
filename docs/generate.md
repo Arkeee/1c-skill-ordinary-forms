@@ -13,7 +13,8 @@ ordinary-forms preview draft/Form.bin --interactive --size 960x640 -o order.html
 
 - Required: a title and at least one field or table. Use unique identifiers, ignoring case. Strings abbreviate entries with just a name. Optional titles default to the name.
 - Fields and columns accept S (string, default), N (number), D (date), B (boolean), or an explicit nonzero 1C reference **type** UUID. Use a known type from the same configuration. Boolean fields become checkboxes.
-- Tables require nonempty columns. Each standalone table uses a ValueTable attribute. Each button has a name and optional title. Buttons have no handlers until you add them. No BSL is generated.
+- Tables require nonempty columns. Each standalone table uses a ValueTable attribute. Each button has a name and optional title. Explicit buttons have no generated handlers.
+- The top command bar uses the form as its source. Each table has its own auto-filled bar. Without explicit buttons, the bottom form bar provides Execute and the standard Close command. The generator writes the empty Designer-style Execute handler to `Form/Module.bsl` and embeds it in `Form.bin`. Execute has no application logic until you implement it. Keep the module beside the XML when rebuilding. Toolbar symbols in the preview are illustrative.
 
 ## Size and layout
 

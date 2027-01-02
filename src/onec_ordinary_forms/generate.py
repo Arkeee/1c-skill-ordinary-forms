@@ -15,6 +15,13 @@ from .ordinary_stream import auto_assign_missing_ids, reference_input_record, ty
 
 PAD, GAP, ROW = 12, 8, 22
 PAGE_ROWS = 10
+BAR = 25
+EXECUTE_HANDLER = "КнопкаВыполнитьНажатие"
+EXECUTE_MODULE = (
+    f"\r\nПроцедура {EXECUTE_HANDLER}(Кнопка)\r\n"
+    "\t// Вставить содержимое обработчика.\r\n"
+    "КонецПроцедуры\r\n"
+).encode("utf-8-sig")
 STRETCH = "left right top bottom"
 
 
@@ -80,10 +87,10 @@ def compose(plan, width=None, height=None):
     paged = rows > PAGE_ROWS
     grid_width = inner - 14 if paged else inner
     cell_width = (grid_width - GAP * (cols - 1)) // cols
-    field_top = PAD + ROW + GAP
+    field_top = BAR + PAD + ROW + GAP
     field_height = min(rows, PAGE_ROWS) * (ROW + GAP) + (32 if paged else 0)
     table_top = field_top + field_height
-    bottom = PAD + (26 + GAP if buttons else 0)
+    bottom = PAD + (26 + GAP if buttons else BAR)
     fixed = table_top + bottom
     min_height = fixed + (130 if plan.tables else -GAP)
     height = height if height is not None else max(min_height, fixed + (240 if plan.tables else 0))
@@ -107,9 +114,27 @@ def compose(plan, width=None, height=None):
         main = ET.SubElement(attrs, "Attribute", name=owner_name, slot="1", controlData="false")
         pattern(main, plan.owner_type)
     page = ET.SubElement(ET.SubElement(root, "Pages"), "Page", name="Main")
+    def bar(parent, name, x, y, span, source=None, bottom=False):
+        node = ET.SubElement(parent, "CommandBar", name=fresh(name))
+        if source:
+            node.set("actionSource", source)
+        elif bottom:
+            ET.SubElement(node, "ButtonAlignment").text = "right"
+            group = ET.SubElement(ET.SubElement(ET.SubElement(node, "Buttons", rootKind="3"), "Groups"), "Group",
+                                  uuid="b78f2e80-ec68-11d4-9dcf-0050bae2bc79")
+            execute = ET.SubElement(group, "Button", name="ОсновныеДействияФормыВыполнить")
+            localized(execute, "Выполнить")
+            ET.SubElement(execute, "Action", handler=EXECUTE_HANDLER)
+            ET.SubElement(group, "Button", name="Разделитель", kind="2", hasAction="0")
+            close = ET.SubElement(group, "Button", name="ОсновныеДействияФормыЗакрыть", standardCommand="Закрыть")
+            localized(close, "Закрыть")
+        position(node, x, y, span, BAR, "left right bottom" if bottom else "left right top")
+        ET.SubElement(node, "Autofill").text = "false" if bottom else "true"
+
+    bar(page, "КоманднаяПанель1", 0, 0, width)
     heading = ET.SubElement(page, "LabelDecoration", name=fresh("Heading"))
     localized(heading, plan.title)
-    position(heading, PAD, PAD, inner, ROW, "left right top")
+    position(heading, PAD, BAR + PAD, inner, ROW, "left right top")
     ET.SubElement(heading, "TextColor").text = "#164D78"
 
     def bind(node, field, code):
@@ -165,15 +190,14 @@ def compose(plan, width=None, height=None):
         if has_tabs:
             parent = ET.SubElement(tabs, "Page", name=section.name)
             localized(parent, section.title)
+        x, y, span = (6, 6, inner - 14) if has_tabs else (PAD, table_top, inner)
+        bar(parent, "КоманднаяПанель" + section.name, x, y, span, section.name)
         table = ET.SubElement(parent, "Table", name=section.name)
         bind(table, section, section.type_id or "ValueTable")
         if plan.owner:
             ET.SubElement(table, "DataSource", guid="51d1e122-c0f3-496f-901e-806df8206ba9",
                           raw='[["2","1",["0","1"]]]')
-        if has_tabs:
-            position(table, 6, 6, inner - 14, height - fixed - 32, STRETCH)
-        else:
-            position(table, PAD, table_top, inner, height - fixed, STRETCH)
+        position(table, x, y + BAR, span, height - fixed - BAR - (32 if has_tabs else 0), STRETCH)
         if plan.kind in ("list", "choice"):
             ET.SubElement(table, "ReadOnly").text = "true"
             ET.SubElement(table, "SelectionMode").text = "single" if plan.kind == "choice" else "multiple"
@@ -189,6 +213,8 @@ def compose(plan, width=None, height=None):
             if field.kind == "B":
                 ET.SubElement(col, "EditorControl").text = "CheckBox"
             pattern(col, field.kind)
+    if not buttons:
+        bar(page, "ОсновныеДействияФормы", 0, height - BAR, width, bottom=True)
     x = width - PAD - footer
     for button, w in buttons:
         control = ET.SubElement(page, "Button", name=button.name)
@@ -227,6 +253,10 @@ def verify_model(root, source):
             raise ValueError(f"Control identity mismatch: {name}")
         if node.find("Title") is not None and get_multilang_text(node, "Title") != get_multilang_text(actual, "Title"):
             raise ValueError(f"Caption mismatch: {name}")
+        if node.tag == "CommandBar":
+            if (node.get("actionSource") != actual.get("actionSource")
+                    or node.findtext("Autofill") != actual.findtext("Autofill")):
+                raise ValueError(f"Command bar source mismatch: {name}")
         if node.tag == "Panel":
             def tabs(panel):
                 return [(p.get("name"), get_multilang_text(p, "Title")) for p in panel.findall("Pages/Page")]
@@ -281,6 +311,10 @@ def generate(args):
         output.mkdir()
         xml, binary = output / "Form.xml", output / "Form.bin"
         write_pretty_xml(root, xml)
+        if not plan.buttons:
+            assets = xml.with_suffix("")
+            assets.mkdir()
+            (assets / "Module.bsl").write_bytes(EXECUTE_MODULE)
         build_bin(Namespace(xml=xml, out_bin=binary, asset_root=None, verify=True))
         source = read_source(binary.read_bytes(), Path(temp) / "check")
         verify_model(root, source)

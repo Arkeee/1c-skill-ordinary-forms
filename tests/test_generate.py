@@ -43,6 +43,7 @@ def test_grid_and_tabs(run, count, width):
     assert len(root.findall(".//InputField")) == count
     assert len(root.findall(".//Table")) == 2
     assert len(root.findall(".//Button")) == 2
+    assert not Path("out/Form/Module.bsl").exists()
     assert int(root.findtext("Height")) < 700
     assert not inspect_layout(root, (width + 200, 860))[0]
     assert not inspect_layout(xml, (width + 200, 860))[0]
@@ -181,3 +182,31 @@ def test_missing_reference_is_not_a_string(run):
     with pytest.raises(SystemExit):
         run("out", "--metadata", path, "--fields", "Customer", "--skip-unsupported")
     assert not Path("out").exists()
+
+
+def test_order_command_sources(run):
+    spec = Path(__file__).resolve().parents[1] / "examples/generate/order.json"
+    run("out", "--spec", spec, "--width", 760)
+    root = load_xml(Path("out/Form.bin"))
+    bars = root.findall(".//CommandBar")
+    assert [b.get("actionSource") for b in bars] == [None, "Goods", "Services", None]
+    assert [b.findtext("Autofill") for b in bars] == ["true", "true", "true", "false"]
+    assert bars[-1].get("name") == "ОсновныеДействияФормы"
+    execute, separator, close = bars[-1].findall(".//Button")
+    assert execute.findtext("Title/Item") == "Выполнить"
+    assert separator.get("kind") == "2"
+    assert close.get("standardCommand") == "Закрыть"
+    close_action = bars[-1].find(f".//Action[@uuid='{close.get('actionUuid')}']")
+    assert json.loads(close_action.get("kind"))[1:4] == ["2", "00000000-0000-0000-0000-000000000000", "142"]
+    action = bars[-1].find(f".//Action[@uuid='{execute.get('actionUuid')}']")
+    assert action.get("handler") == "КнопкаВыполнитьНажатие"
+    module = Path("out/Form/Module.bsl").read_bytes()
+    assert "Процедура КнопкаВыполнитьНажатие(Кнопка)" in module.decode("utf-8-sig")
+    assert cli.read_source(Path("out/Form.bin").read_bytes(), Path("check")).module == module
+    assert not root.findall("./Pages/Page/Button")
+
+    records = {}
+    root = load_xml(Path("out/Form.bin"), records=records)
+    assert [row[1] for row in records[None]] == ["8", "33", "752", "401"]
+    for size in ((640, 380), (941, 547), (1200, 720)):
+        assert inspect_layout(root, size, records=records) == ([], [])

@@ -688,6 +688,17 @@ def root_panel_info(
             bottom_offset = str(page_layout.get("verticalMode") or "0")
         else:
             bottom_offset = "0"
+            # Full-width command bars span the frame, outside the page's inset guides.
+            width, height = int_atom(form_width), int_atom(form_height)
+            for control in controls or []:
+                if (not isinstance(control, list) or len(control) < 4
+                        or control[0] != ORDINARY_CONTROL_GUID_BY_TYPE["CommandBar"]):
+                    continue
+                left, top, right, bottom = map(int_atom, control[3][1:5])
+                if left == 0 and right == width and width > 16:
+                    page_width, right_offset = str(width - 8), "8"
+                    if bottom == height and top > 8:
+                        page_height, bottom_offset = str(top - 8), str(height - top + 8)
         return root_panel_info_from_control_extent(
             page_width,
             page_height,
@@ -3849,6 +3860,14 @@ STANDARD_COMMANDBAR_NAME_BY_ID: dict[str, str] = {
 }
 
 
+def form_close_payload() -> list[object]:
+    # The Designer wizard binds Close to the form, not to the active editor.
+    return [
+        "6", "2", "00000000-0000-0000-0000-000000000000", "142",
+        ["1", "0", "357c6a54-357d-425d-a2bd-22f4f6e86c87", "2147483647", "0"], "0", "1",
+    ]
+
+
 def standard_command_bar_action_record(action_uuid: str, command_name: str, *, enabled: str = "1") -> list[object]:
     """Build a platform standard command action entry for a CommandBar."""
     code = STANDARD_COMMANDBAR_COMMAND_IDS.get(command_name, command_name)
@@ -3914,6 +3933,9 @@ def command_bar_control_info(element: ET.Element) -> list[object]:
     else:
         record[descriptor.slot_index("Autofill")] = bool_record_from_xml(element, "Autofill", default=True)
         record[5] = "1"
+    if element.findtext("ButtonAlignment") == "right":
+        record[4] = "2"
+        record[11] = "1"
     for index, attr_name in (
         (3, "actionPlacement"),
         (4, "actionAlignment"),
@@ -4004,7 +4026,7 @@ def command_bar_items_record(
             separator_uuid,
             "1",
             "fbe38877-b914-4fd5-8540-07dde06ba2e1",
-            ["6", "2", "00000000-0000-0000-0000-000000000000", "142", ["1", "0", "357c6a54-357d-425d-a2bd-22f4f6e86c87", "2147483647", "0"], "0", "1"],
+            form_close_payload(),
             "0",
             graph.get("actionMode", "1"),
             "1",
@@ -4142,7 +4164,10 @@ def command_bar_group_record_from_xml(
             known_action_uuids.add(action_uuid)
             title = get_multilang_text(button, "Title") or btn_name
             std_cmd = (button.get("standardCommand") or "").strip()
-            if std_cmd:
+            if std_cmd == "Закрыть" and btn_name == "ОсновныеДействияФормыЗакрыть":
+                actions_out.append(["7", action_uuid, button.get("enabled") or "1",
+                                    STANDARD_COMMAND_EVENT_UUID, form_close_payload(), "0", "0"])
+            elif std_cmd:
                 actions_out.append(standard_command_bar_action_record(action_uuid, std_cmd, enabled=button.get("enabled") or "1"))
             elif (button.get("kind") or "0") == "2":
                 actions_out.append(
@@ -4237,11 +4262,14 @@ def command_bar_action_descriptor(
 
 def command_bar_base_info_record(element: ET.Element) -> list[object]:
     tooltip = tooltip_record_from_xml(element)
-    has_button_graph = element.find("Buttons") is not None
+    # The wizard uses the main form presentation even with an explicit button group.
+    main_bar = (element.findtext("ButtonAlignment") == "right"
+                and element.find("Buttons/Groups/Group/Button[@name='ОсновныеДействияФормыВыполнить']") is not None)
+    has_button_graph = element.find("Buttons") is not None and not main_bar
     graph = command_bar_action_graph_from_xml(element)
     if has_button_graph:
         command_scope = "0"
-    elif element.get("name") == "ОсновныеДействияФормы" or element.find("Title") is not None:
+    elif main_bar or element.get("name") == "ОсновныеДействияФормы" or element.find("Title") is not None:
         command_scope = "7"
     elif element.get("name") == "КоманднаяПанель1":
         command_scope = "4"
@@ -4281,9 +4309,9 @@ def command_bar_base_info_record(element: ET.Element) -> list[object]:
         graph.get("buttonPanelDefaultMode", "2" if has_button_graph else "0"),
         default_color_record(),
     ]
-    if has_button_graph and element.find("TextColor") is not None:
+    if (has_button_graph or main_bar) and element.find("TextColor") is not None:
         record[2] = color_record_from_xml(element, "TextColor")
-    if has_button_graph and element.find("BackColor") is not None:
+    if (has_button_graph or main_bar) and element.find("BackColor") is not None:
         record[3] = color_record_from_xml(element, "BackColor")
     return record
 
@@ -4486,6 +4514,11 @@ def extended_table_view_record(element: ET.Element, columns: list[ET.Element], a
     return record
 
 
+def column_style_with_read_only(style: str, flag: str) -> str:
+    # Designer stores ТолькоПросмотр in bit 1. Slot 26 controls row placement.
+    return str((int(style) & ~2) | (2 if flag == "1" else 0))
+
+
 def table_column_record(column: ET.Element, index: int, asset_root: Path | None = None) -> list[object]:
     title = get_multilang_text(column, "Title") or column.get("name") or f"Колонка{index + 1}"
     name = column.get("name") or title
@@ -4494,7 +4527,9 @@ def table_column_record(column: ET.Element, index: int, asset_root: Path | None 
     width = text_or_default(column, "Width", "1e2")
     style = text_or_default(column, "Style", "12590592")
     visible = bool_text_as_record(column, "Visible", default=True)
-    read_only = bool_text_as_record(column, "ReadOnly", default=False)
+    if column.find("ReadOnly") is not None:
+        style = column_style_with_read_only(style, bool_text_as_record(column, "ReadOnly", default=False))
+    location = text_or_default(column, "Location", "0")
     column_kind = text_or_default(column, "ColumnKind", "0")
     check_mode = text_or_default(column, "CheckMode", "4")
     output_mode = text_or_default(column, "OutputMode", "0")
@@ -4538,7 +4573,7 @@ def table_column_record(column: ET.Element, index: int, asset_root: Path | None 
         ["8", "3", "0", "1", "100"],
         ["8", "3", "0", "1", "100"],
         visible,
-        read_only,
+        location,
         column_kind,
         check_mode,
         output_mode,

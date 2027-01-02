@@ -1903,6 +1903,7 @@
       <xs:element name="TextColor" type="ColorType" minOccurs="0"/>
       <xs:element name="Visible" type="xs:boolean" minOccurs="0"/>
       <xs:element name="ReadOnly" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="Location" type="xs:integer" minOccurs="0"/>
       <xs:element name="ColumnKind" type="xs:integer" minOccurs="0"/>
       <xs:element name="CheckMode" type="xs:integer" minOccurs="0"/>
       <xs:element name="OutputMode" type="xs:integer" minOccurs="0"/>
